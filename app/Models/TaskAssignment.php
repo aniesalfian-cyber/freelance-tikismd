@@ -5,6 +5,7 @@ namespace App\Models;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
 class TaskAssignment extends Model
@@ -21,6 +22,21 @@ class TaskAssignment extends Model
         self::STATUS_CANCELLED => 'Dibatalkan',
     ];
 
+    public const RESOLUTION_BERHASIL = 'berhasil';
+    public const RESOLUTION_GAGAL = 'gagal';
+    public const RESOLUTION_TRANSFER = 'transfer';
+    public const RESOLUTION_PICKUP_KOSONG = 'pickup_kosong';
+
+    public const RESOLUTION_LABELS = [
+        self::RESOLUTION_BERHASIL => 'Berhasil',
+        self::RESOLUTION_GAGAL => 'Gagal',
+        self::RESOLUTION_TRANSFER => 'Transfer Tugas',
+        self::RESOLUTION_PICKUP_KOSONG => 'Pickup Kosong',
+    ];
+
+    public const CATEGORY_PICKUP = 'pickup';
+    public const CATEGORY_DELIVERY = 'delivery';
+
     public const TYPE_FIXED = 'pasti_harian';
     public const TYPE_ADHOC = 'tidak_pasti';
 
@@ -31,11 +47,13 @@ class TaskAssignment extends Model
 
     protected $fillable = [
         'task_number', 'user_id', 'outlet_id', 'task_template_id', 'title', 'description',
-        'task_type', 'assigned_date', 'scheduled_start_time', 'estimated_duration_minutes',
-        'status', 'started_at', 'start_latitude', 'start_longitude', 'start_distance_meters',
+        'task_type', 'activity_category', 'assigned_date', 'scheduled_start_time', 'estimated_duration_minutes',
+        'status', 'resolution_status', 'started_at', 'start_latitude', 'start_longitude', 'start_distance_meters',
         'completed_at', 'end_latitude', 'end_longitude', 'end_distance_meters',
+        'auto_checkin_at', 'auto_checkout_at', 'auto_dwell_seconds',
         'actual_duration_minutes', 'notes', 'proof_image', 'is_location_valid',
-        'cancel_reason', 'created_by',
+        'cancel_reason', 'failure_reason', 'transferred_to_user_id', 'transferred_from_task_id',
+        'transfer_notes', 'reported_at', 'has_discrepancy', 'discrepancy_reason', 'created_by',
     ];
 
     protected function casts(): array
@@ -44,9 +62,14 @@ class TaskAssignment extends Model
             'assigned_date' => 'date',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
+            'auto_checkin_at' => 'datetime',
+            'auto_checkout_at' => 'datetime',
+            'reported_at' => 'datetime',
             'is_location_valid' => 'boolean',
+            'has_discrepancy' => 'boolean',
             'estimated_duration_minutes' => 'integer',
             'actual_duration_minutes' => 'integer',
+            'auto_dwell_seconds' => 'integer',
             'start_latitude' => 'float',
             'start_longitude' => 'float',
             'end_latitude' => 'float',
@@ -76,6 +99,21 @@ class TaskAssignment extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    public function geofenceEvents(): HasMany
+    {
+        return $this->hasMany(GeofenceEvent::class, 'task_assignment_id');
+    }
+
+    public function transferredTo(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'transferred_to_user_id');
+    }
+
+    public function transferredFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'transferred_from_task_id');
+    }
+
     // ---- Scopes ----
 
     public function scopeOnDate($query, $date)
@@ -97,7 +135,20 @@ class TaskAssignment extends Model
 
     public function statusLabel(): string
     {
+        if ($this->resolution_status && isset(self::RESOLUTION_LABELS[$this->resolution_status])) {
+            return self::RESOLUTION_LABELS[$this->resolution_status];
+        }
+
+        if ($this->status === self::STATUS_IN_PROGRESS && $this->auto_checkin_at) {
+            return 'Terdeteksi di Lokasi';
+        }
+
         return self::STATUS_LABELS[$this->status] ?? $this->status;
+    }
+
+    public function resolutionLabel(): ?string
+    {
+        return $this->resolution_status ? (self::RESOLUTION_LABELS[$this->resolution_status] ?? $this->resolution_status) : null;
     }
 
     public function typeLabel(): string
@@ -107,6 +158,16 @@ class TaskAssignment extends Model
 
     public function statusBadge(): string
     {
+        if ($this->resolution_status) {
+            return match ($this->resolution_status) {
+                self::RESOLUTION_BERHASIL => 'badge-success',
+                self::RESOLUTION_GAGAL => 'badge-danger',
+                self::RESOLUTION_TRANSFER => 'badge-warning',
+                self::RESOLUTION_PICKUP_KOSONG => 'badge-info',
+                default => 'badge-muted',
+            };
+        }
+
         return match ($this->status) {
             self::STATUS_PENDING => 'badge-muted',
             self::STATUS_IN_PROGRESS => 'badge-orange',
@@ -114,6 +175,33 @@ class TaskAssignment extends Model
             self::STATUS_CANCELLED => 'badge-danger',
             default => 'badge-muted',
         };
+    }
+
+    public function isPickupTask(): bool
+    {
+        if ($this->activity_category === self::CATEGORY_PICKUP) {
+            return true;
+        }
+        if ($this->activity_category === self::CATEGORY_DELIVERY) {
+            return false;
+        }
+
+        $lowerTitle = mb_strtolower((string) $this->title);
+        if (str_contains($lowerTitle, 'pickup') || str_contains($lowerTitle, 'pick up') || str_contains($lowerTitle, 'jemput') || str_contains($lowerTitle, 'ambil')) {
+            return true;
+        }
+        if (str_contains($lowerTitle, 'delivery') || str_contains($lowerTitle, 'pengantaran') || str_contains($lowerTitle, 'antar')) {
+            return false;
+        }
+
+        $spec = $this->relationLoaded('user') ? $this->user?->specialization : null;
+
+        return in_array($spec, [User::DIVISION_R2_PICKUP_CORP, User::DIVISION_R4_GERAI_CORP], true);
+    }
+
+    public function isReported(): bool
+    {
+        return $this->resolution_status !== null && $this->reported_at !== null;
     }
 
     public function startTimeShort(): string
@@ -155,7 +243,7 @@ class TaskAssignment extends Model
 
     public function isFinal(): bool
     {
-        return in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_CANCELLED], true);
+        return in_array($this->status, [self::STATUS_COMPLETED, self::STATUS_CANCELLED], true) || $this->isReported();
     }
 
     public static function generateNumber(?Carbon $date = null): string

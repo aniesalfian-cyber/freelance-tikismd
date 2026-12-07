@@ -93,6 +93,7 @@ class TaskService
         DB::transaction(function () use ($task, $now, $lat, $lng, $distance, $actual, $notes, $proofPath, $startValid, $endValid) {
             $task->update([
                 'status' => TaskAssignment::STATUS_COMPLETED,
+                'resolution_status' => $task->resolution_status ?? TaskAssignment::RESOLUTION_BERHASIL,
                 'completed_at' => $now,
                 'end_latitude' => $lat,
                 'end_longitude' => $lng,
@@ -101,6 +102,7 @@ class TaskService
                 'notes' => $notes,
                 'proof_image' => $proofPath ?? $task->proof_image,
                 'is_location_valid' => $startValid && $endValid,
+                'reported_at' => $task->reported_at ?? $now,
             ]);
         });
 
@@ -123,6 +125,18 @@ class TaskService
         $task->update(['status' => TaskAssignment::STATUS_CANCELLED, 'cancel_reason' => $reason]);
         ActivityLogger::log('task.cancel', "Batalkan tugas {$task->task_number}: {$reason}", $task, $actor->id);
         $this->scoring->calculateForUserDate($task->user, $task->assigned_date);
+
+        return $task->fresh();
+    }
+
+    public function attachOptionalProof(TaskAssignment $task, User $user, UploadedFile $proof): TaskAssignment
+    {
+        $this->assertOwner($task, $user);
+        $this->deleteProof($task);
+        $proofPath = $this->storeCompressedProof($proof, now());
+        $task->update(['proof_image' => $proofPath]);
+
+        ActivityLogger::log('task.proof_uploaded', "Unggah foto bukti pada tugas {$task->task_number}", $task, $user->id);
 
         return $task->fresh();
     }

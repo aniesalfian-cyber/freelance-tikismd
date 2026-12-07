@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hsm-freelance-v2';
+const CACHE_NAME = 'hsm-freelance-v3';
 const OFFLINE_URL = '/offline';
 const PRECACHE = [OFFLINE_URL, '/manifest.webmanifest', '/icons/icon-192.svg'];
 
@@ -73,6 +73,19 @@ self.addEventListener('push', (event) => {
     };
 
     event.waitUntil(self.registration.showNotification(payload.title, options));
+});
+
+// Background Sync Handler -> beritahu client window aktif untuk flush antrean IndexedDB saat koneksi pulih.
+self.addEventListener('sync', (event) => {
+    if (event.tag === 'hsm-geofence-sync') {
+        event.waitUntil(
+            clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+                windowClients.forEach((client) => {
+                    client.postMessage({ type: 'HSM_FLUSH_GEOFENCE_QUEUE' });
+                });
+            })
+        );
+    }
 });
 
 // Notification Click Handler -> Buka Halaman Detail Tugas

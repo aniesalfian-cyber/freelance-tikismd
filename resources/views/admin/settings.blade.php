@@ -26,7 +26,7 @@
 
     <div class="glass p-6 space-y-4">
         <div class="orn-line mb-1"></div>
-        <h2 class="text-base font-extrabold text-white">Parameter Presensi & Geofencing GPS</h2>
+        <h2 class="text-base font-extrabold text-white">Parameter Presensi, Auto-Geofencing & Laporan Akhir Hari</h2>
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
                 <label class="label">Jam Mulai Kerja</label>
@@ -43,6 +43,23 @@
             <div>
                 <label class="label">Radius Gerai Default (m)</label>
                 <input type="number" name="default_radius" value="{{ old('default_radius', \App\Models\Setting::get('default_radius')) }}" required class="input">
+            </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-200/80">
+            <div>
+                <label class="label">Dwell Time Auto Check-In (detik)</label>
+                <input type="number" name="geofence_dwell_seconds" min="10" max="300" value="{{ old('geofence_dwell_seconds', \App\Models\Setting::get('geofence_dwell_seconds', 45)) }}" required class="input">
+                <p class="text-[11px] text-slate-500 mt-1">Minimal diam di radius gerai agar melintas cepat tidak terhitung.</p>
+            </div>
+            <div>
+                <label class="label">Buffer Keluar Radius (m)</label>
+                <input type="number" name="geofence_exit_buffer_meters" min="5" max="200" value="{{ old('geofence_exit_buffer_meters', \App\Models\Setting::get('geofence_exit_buffer_meters', 20)) }}" required class="input">
+                <p class="text-[11px] text-slate-500 mt-1">Toleransi jarak keluar radius untuk mencegah lonjakan GPS.</p>
+            </div>
+            <div>
+                <label class="label">Batas Jam Lapor Akhir Hari</label>
+                <input type="time" name="eod_report_deadline_time" value="{{ old('eod_report_deadline_time', \App\Models\Setting::get('eod_report_deadline_time', '18:00')) }}" required class="input">
+                <p class="text-[11px] text-slate-500 mt-1">Lewat jam ini tanpa lapor akan ditandai belum lapor di Admin.</p>
             </div>
         </div>
     </div>

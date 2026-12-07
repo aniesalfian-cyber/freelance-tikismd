@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Hrd;
 
 use App\Http\Controllers\Controller;
+use App\Models\DailyShiftReport;
 use App\Models\Outlet;
+use App\Models\Setting;
 use App\Models\TaskAssignment;
 use App\Models\User;
 use App\Services\DailyTaskGenerator;
@@ -27,14 +29,42 @@ class TaskAssignmentController extends Controller
             ->when($request->filled('user_id'), fn ($q) => $q->where('user_id', $request->user_id))
             ->when($request->filled('outlet_id'), fn ($q) => $q->where('outlet_id', $request->outlet_id))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+            ->when($request->filled('resolution'), function ($q) use ($request) {
+                if ($request->resolution === 'unreported') {
+                    $q->whereNull('resolution_status')->where('status', '!=', TaskAssignment::STATUS_CANCELLED);
+                } else {
+                    $q->where('resolution_status', $request->resolution);
+                }
+            })
+            ->when($request->boolean('discrepancy'), fn ($q) => $q->where('has_discrepancy', true))
             ->when($request->filled('type'), fn ($q) => $q->where('task_type', $request->type))
             ->when($request->filled('q'), fn ($q) => $q->where(fn ($w) => $w->where('title', 'like', "%{$request->q}%")->orWhere('task_number', 'like', "%{$request->q}%")));
 
         $counts = (clone $base)->select('status', DB::raw('COUNT(*) as c'))->groupBy('status')->pluck('c', 'status');
+        $discrepancyCount = (clone $base)->where('has_discrepancy', true)->count();
+
+        $deadlineStr = substr((string) Setting::get('eod_report_deadline_time', '18:00'), 0, 5);
+        $isDateOverdueForEod = $date->lt(today()) || ($date->isToday() && now()->format('H:i') > $deadlineStr);
+        $overdueCouriers = collect();
+        if (! $range && $isDateOverdueForEod) {
+            $submittedIds = DailyShiftReport::whereDate('report_date', $date)->pluck('user_id');
+            $unreportedCourierIds = TaskAssignment::whereDate('assigned_date', $date)
+                ->notCancelled()
+                ->whereNull('reported_at')
+                ->where('status', '!=', TaskAssignment::STATUS_COMPLETED)
+                ->whereNotIn('user_id', $submittedIds)
+                ->distinct()
+                ->pluck('user_id');
+            if ($unreportedCourierIds->isNotEmpty()) {
+                $overdueCouriers = User::whereIn('id', $unreportedCourierIds)->orderBy('name')->get(['id', 'name']);
+            }
+        }
 
         $tasks = (clone $base)->with([
             'user:id,name,specialization',
             'outlet:id,name,code,type,is_main_office',
+            'transferredTo:id,name',
+            'transferredFrom.user:id,name',
         ])->orderByDesc('assigned_date')->orderBy('scheduled_start_time')->paginate(18)->withQueryString();
 
         $request->session()->put('hrd_tasks_return_url', $request->fullUrl());
@@ -42,6 +72,9 @@ class TaskAssignmentController extends Controller
         return view('hrd.tasks.index', [
             'tasks' => $tasks,
             'counts' => $counts,
+            'discrepancyCount' => $discrepancyCount,
+            'overdueCouriers' => $overdueCouriers,
+            'eodDeadline' => $deadlineStr,
             'date' => $date,
             'range' => $range,
             'freelancers' => User::freelancers()->orderBy('name')->get(['id', 'name', 'specialization']),
@@ -227,7 +260,15 @@ class TaskAssignmentController extends Controller
 
     public function show(Request $request, TaskAssignment $task)
     {
-        $task->load(['user', 'outlet', 'creator:id,name', 'template:id,title']);
+        $task->load([
+            'user',
+            'outlet',
+            'creator:id,name',
+            'template:id,title',
+            'transferredTo:id,name,specialization',
+            'transferredFrom.user:id,name',
+            'geofenceEvents' => fn ($q) => $q->with('outlet:id,name')->orderBy('recorded_at'),
+        ]);
 
         $prev = url()->previous();
         $hostPrefix = $request->getSchemeAndHttpHost();

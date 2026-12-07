@@ -144,8 +144,15 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:freelancer')->prefix('pwa')->name('pwa.')->group(function () {
         Route::get('/workspace', [Pwa\WorkspaceController::class, 'index'])->name('workspace');
 
+        Route::get('geofence/config', [Pwa\GeofenceSyncController::class, 'config'])->name('geofence.config');
+        Route::post('geofence/sync', [Pwa\GeofenceSyncController::class, 'sync'])->middleware('throttle:60,1')->name('geofence.sync');
+
+        Route::get('end-of-day', [Pwa\EndOfDayReportController::class, 'show'])->name('eod.show');
+        Route::post('end-of-day', [Pwa\EndOfDayReportController::class, 'submit'])->middleware('throttle:20,1')->name('eod.submit');
+
         Route::get('tasks', [Pwa\TaskController::class, 'index'])->name('tasks.index');
         Route::get('tasks/{task}', [Pwa\TaskController::class, 'show'])->name('tasks.show');
+        Route::post('tasks/{task}/proof', [Pwa\TaskController::class, 'uploadProof'])->middleware('throttle:30,1')->name('tasks.proof');
         Route::post('tasks/{task}/start', [Pwa\TaskController::class, 'start'])->middleware('throttle:30,1')->name('tasks.start');
         Route::post('tasks/{task}/complete', [Pwa\TaskController::class, 'complete'])->middleware('throttle:30,1')->name('tasks.complete');
 

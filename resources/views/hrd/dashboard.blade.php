@@ -271,6 +271,79 @@
     </div>
 </div>
 
+<!-- Audit Discrepancy, Laporan Akhir Hari, & Log Geofence Otomatis -->
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-4 rise rise-3">
+    <div class="glass p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+            <div>
+                <div class="orn-line mb-1"></div>
+                <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Audit Rekonsiliasi Akhir Hari & Anomali Lokasi</h2>
+            </div>
+            <span class="badge badge-info text-[10px]">{{ $today['eod_submitted_count'] ?? 0 }} Kurir Sudah Lapor</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 text-xs">
+            <a href="{{ route('hrd.tasks.index', ['date' => today()->toDateString(), 'discrepancy' => 1]) }}"
+               class="p-3 rounded-xl border transition {{ ($today['task_counts']['discrepancy'] ?? 0) > 0 ? 'bg-red-50 border-red-300 text-red-950 hover:bg-red-100/70' : 'bg-slate-50 border-slate-200 text-slate-800' }}">
+                <div class="text-[10px] font-bold uppercase opacity-75">Discrepancy Lokasi</div>
+                <div class="text-xl font-extrabold mt-0.5">{{ $today['task_counts']['discrepancy'] ?? 0 }}</div>
+                <div class="text-[11px] mt-0.5">Lapor selesai tanpa Auto Check-In</div>
+            </a>
+
+            <div class="p-3 rounded-xl border {{ ($today['overdue_eod_couriers'] ?? collect())->isNotEmpty() ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-slate-50 border-slate-200 text-slate-800' }}">
+                <div class="text-[10px] font-bold uppercase opacity-75">Belum Lapor Akhir Hari</div>
+                <div class="text-xl font-extrabold mt-0.5">{{ ($today['overdue_eod_couriers'] ?? collect())->count() }}</div>
+                <div class="text-[11px] mt-0.5">Batas {{ $today['eod_deadline'] ?? '18:00' }} WITA / Sudah Pulang</div>
+            </div>
+        </div>
+
+        @if(($today['overdue_eod_couriers'] ?? collect())->isNotEmpty())
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+                <div class="font-extrabold">Kurir Melewati Jam Kerja Tanpa Laporan Akhir Hari:</div>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                    @foreach($today['overdue_eod_couriers'] as $oc)
+                        <a href="{{ route('hrd.tasks.index', ['date' => today()->toDateString(), 'user_id' => $oc->id]) }}"
+                           class="px-2 py-0.5 rounded-lg bg-white border border-amber-300 font-bold hover:underline">
+                            {{ $oc->name }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+    </div>
+
+    <div class="glass p-4 sm:p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+            <div>
+                <div class="orn-line mb-1"></div>
+                <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Log Geofence Otomatis Terbaru Hari Ini</h2>
+            </div>
+            <span class="badge badge-muted text-[10px]">Auto Check-In / Out</span>
+        </div>
+
+        <div class="divide-y divide-slate-200/80 max-h-48 overflow-y-auto text-xs">
+            @forelse($today['recent_geofence_events'] ?? [] as $gev)
+                <div class="py-2 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="font-bold text-slate-900 truncate">
+                            {{ $gev->user?->name }} &bull; {{ $gev->typeLabel() }}
+                        </div>
+                        <div class="text-[11px] text-slate-600 truncate">
+                            {{ $gev->outlet?->name ?? '-' }} ({{ $gev->distance_meters }}m)
+                            @if($gev->dwell_seconds)
+                                &bull; Durasi {{ $gev->dwellMinutesFormatted() }}
+                            @endif
+                        </div>
+                    </div>
+                    <span class="font-mono font-bold text-slate-700 text-[11px] flex-none">{{ $gev->recorded_at->format('H:i:s') }}</span>
+                </div>
+            @empty
+                <p class="py-4 text-center text-slate-500">Belum ada aktivitas keluar kantor atau auto check-in gerai yang tercatat hari ini.</p>
+            @endforelse
+        </div>
+    </div>
+</div>
+
 <!-- Absent Today & Active Tasks -->
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 rise rise-4">
     <div class="glass p-5 space-y-3">

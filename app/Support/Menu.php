@@ -51,9 +51,10 @@ class Menu
             default => [ // Karyawan
                 ['label' => 'Beranda', 'icon' => 'home', 'route' => 'pwa.workspace', 'match' => 'pwa.workspace', 'dock' => true, 'group' => 'Utama'],
                 ['label' => 'Tugas', 'icon' => 'clipboard', 'route' => 'pwa.tasks.index', 'match' => 'pwa.tasks.*', 'dock' => true, 'group' => 'Utama'],
+                ['label' => 'Lapor Hari', 'icon' => 'file-text', 'route' => 'pwa.eod.show', 'match' => 'pwa.eod.*', 'dock' => true, 'group' => 'Utama'],
                 ['label' => 'Presensi', 'icon' => 'pin', 'route' => 'pwa.attendance', 'match' => 'pwa.attendance*', 'dock' => true, 'group' => 'Utama'],
-                ['label' => 'Kinerja', 'icon' => 'star', 'route' => 'pwa.performance', 'match' => 'pwa.performance', 'dock' => true, 'group' => 'Utama'],
-                ['label' => 'Profil', 'icon' => 'user', 'route' => 'profile.edit', 'match' => 'profile.*', 'dock' => true, 'group' => 'Utama'],
+                ['label' => 'Kinerja', 'icon' => 'star', 'route' => 'pwa.performance', 'match' => 'pwa.performance', 'dock' => false, 'group' => 'Lainnya'],
+                ['label' => 'Profil', 'icon' => 'user', 'route' => 'profile.edit', 'match' => 'profile.*', 'dock' => false, 'group' => 'Lainnya'],
             ],
         };
 
@@ -72,7 +73,7 @@ class Menu
         $rest = array_values(array_filter($items, fn ($i) => ! $i['dock']));
 
         if ($user->role === User::ROLE_FREELANCER) {
-            return ['dock' => $dock, 'more' => []];
+            return ['dock' => array_slice($dock, 0, 4), 'more' => $rest];
         }
 
         // Role manajemen: selalu tambahkan profil ke panel "Lainnya".

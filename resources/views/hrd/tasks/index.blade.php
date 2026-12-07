@@ -34,24 +34,47 @@
 @endif
 
 <!-- Summary Status Pills -->
-<div class="grid grid-cols-2 sm:grid-cols-4 gap-3 rise">
+<div class="grid grid-cols-2 sm:grid-cols-5 gap-3 rise">
     <div class="glass p-4 flex items-center justify-between">
         <span class="text-xs font-bold text-slate-600">Belum Diproses</span>
         <span class="text-xl font-extrabold text-slate-900">{{ (int) ($counts['pending'] ?? 0) }}</span>
     </div>
     <div class="glass p-4 flex items-center justify-between">
-        <span class="text-xs font-bold text-orange-700">Sedang Diproses</span>
+        <span class="text-xs font-bold text-orange-700">Terdeteksi / Proses</span>
         <span class="text-xl font-extrabold text-orange-600">{{ (int) ($counts['in_progress'] ?? 0) }}</span>
     </div>
     <div class="glass p-4 flex items-center justify-between">
-        <span class="text-xs font-bold text-emerald-700">Selesai Diproses</span>
+        <span class="text-xs font-bold text-emerald-700">Selesai / Kosong</span>
         <span class="text-xl font-extrabold text-emerald-600">{{ (int) ($counts['completed'] ?? 0) }}</span>
     </div>
     <div class="glass p-4 flex items-center justify-between">
-        <span class="text-xs font-bold text-red-700">Dibatalkan</span>
-        <span class="text-xl font-extrabold text-red-600">{{ (int) ($counts['cancelled'] ?? 0) }}</span>
+        <span class="text-xs font-bold text-slate-600">Batal / Transfer</span>
+        <span class="text-xl font-extrabold text-slate-800">{{ (int) ($counts['cancelled'] ?? 0) }}</span>
     </div>
+    <a href="{{ request()->fullUrlWithQuery(['discrepancy' => request()->boolean('discrepancy') ? null : 1]) }}"
+       class="glass p-4 flex items-center justify-between border transition {{ ($discrepancyCount ?? 0) > 0 ? 'border-red-300 bg-red-50/70' : 'border-slate-200/80' }}"
+       title="Klik untuk memfilter tugas dengan anomali pelaporan lokasi">
+        <span class="text-xs font-bold text-red-800">Anomali Audit</span>
+        <span class="text-xl font-extrabold text-red-700">{{ (int) ($discrepancyCount ?? 0) }}</span>
+    </a>
 </div>
+
+@if(($overdueCouriers ?? collect())->isNotEmpty())
+    <div class="glass px-4 py-3 border border-amber-300 bg-amber-50 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-2 shadow-xs">
+        <div class="flex items-center gap-2 font-bold">
+            <x-icon name="alert" class="w-4 h-4 text-amber-800 flex-none" />
+            <span>Melewati batas pelaporan ({{ $eodDeadline ?? '18:00' }} WITA) belum menyelesaikan Laporan Akhir Hari:</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+            @foreach($overdueCouriers as $oc)
+                <a href="{{ route('hrd.tasks.index', ['date' => $date->toDateString(), 'user_id' => $oc->id]) }}"
+                   class="px-2 py-0.5 rounded-lg bg-white border border-amber-300 font-extrabold hover:underline">
+                    {{ $oc->name }}
+                </a>
+            @endforeach
+        </div>
+    </div>
+@endif
 
 <!-- Filter & Actions -->
 <div class="glass p-4 sm:p-5 space-y-3.5">
@@ -115,12 +138,13 @@
         </div>
 
         <div>
-            <label for="f-status" class="label">Status Pengerjaan</label>
-            <select id="f-status" name="status" class="input min-h-11">
-                <option value="">Semua Status</option>
-                @foreach(\App\Models\TaskAssignment::STATUS_LABELS as $sk => $sl)
-                    <option value="{{ $sk }}" @selected(request('status') === $sk)>{{ $sl }}</option>
+            <label for="f-status" class="label">Hasil Akhir / Status</label>
+            <select id="f-status" name="resolution" class="input min-h-11">
+                <option value="">Semua Hasil</option>
+                @foreach(\App\Models\TaskAssignment::RESOLUTION_LABELS as $rk => $rl)
+                    <option value="{{ $rk }}" @selected(request('resolution') === $rk)>{{ $rl }}</option>
                 @endforeach
+                <option value="unreported" @selected(request('resolution') === 'unreported')>Belum Lapor Akhir Hari</option>
             </select>
         </div>
 
@@ -129,8 +153,11 @@
                 <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer min-h-11">
                     <input type="checkbox" name="range" value="all" @checked($range) class="check"> Tampilkan Semua Tanggal
                 </label>
+                <label class="inline-flex items-center gap-2 text-xs font-semibold text-red-800 cursor-pointer min-h-11">
+                    <input type="checkbox" name="discrepancy" value="1" @checked(request()->boolean('discrepancy')) class="check"> Hanya Anomali Lokasi
+                </label>
                 <button type="submit" class="btn btn-primary btn-sm min-h-11 px-4">Terapkan Filter</button>
-                @if(request()->hasAny(['q', 'division', 'user_id', 'outlet_id', 'status', 'range']))
+                @if(request()->hasAny(['q', 'division', 'user_id', 'outlet_id', 'status', 'resolution', 'discrepancy', 'range']))
                     <a href="{{ route('hrd.tasks.index', ['date' => $date->toDateString()]) }}" class="btn btn-ghost btn-sm min-h-11">Reset</a>
                 @endif
             </div>
@@ -196,12 +223,36 @@
                             <span class="badge {{ $t->task_type === 'pasti_harian' ? 'badge-info' : 'badge-orange' }} text-[10px]">
                                 {{ $t->typeLabel() }}
                             </span>
-                            @if($t->is_location_valid === true)
+                            @if($t->auto_checkin_at)
+                                <span class="badge badge-success text-[10px]">
+                                    Auto Check-In {{ $t->auto_checkin_at->format('H:i') }}{{ $t->auto_dwell_seconds ? ' ('.max(1, (int) ceil($t->auto_dwell_seconds / 60)).'m)' : '' }}
+                                </span>
+                            @elseif($t->is_location_valid === true)
                                 <span class="badge badge-success text-[10px]">Valid Radius ({{ $t->start_distance_meters ?? 0 }}m)</span>
-                            @elseif($t->is_location_valid === false)
-                                <span class="badge badge-danger text-[10px]">Di Luar Radius ({{ $t->start_distance_meters ?? '-' }}m)</span>
+                            @endif
+
+                            @if($t->has_discrepancy)
+                                <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold bg-red-100 text-red-900 border border-red-300"
+                                      title="{{ $t->discrepancy_reason }}">
+                                    <x-icon name="alert" class="w-3 h-3" aria-hidden="true" />
+                                    Anomali: Tanpa Auto Check-In
+                                </span>
                             @endif
                         </div>
+
+                        @if($t->resolution_status === 'gagal' && $t->failure_reason)
+                            <div class="mt-2 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200 text-[11px] text-red-900">
+                                <b>Alasan Gagal:</b> {{ $t->failure_reason }}
+                            </div>
+                        @elseif($t->resolution_status === 'transfer' && $t->transferredTo)
+                            <div class="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950">
+                                <b>Dialihkan ke:</b> {{ $t->transferredTo->name }}{{ $t->transfer_notes ? ' ('.$t->transfer_notes.')' : '' }}
+                            </div>
+                        @elseif($t->transferredFrom && $t->transferredFrom->user)
+                            <div class="mt-2 px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-950">
+                                <b>Tugas Alihan dari:</b> {{ $t->transferredFrom->user->name }}
+                            </div>
+                        @endif
                     </div>
 
                     <!-- Destination Location (Gerai / Corporate) -->

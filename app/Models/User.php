@@ -135,6 +135,16 @@ class User extends Authenticatable
         return $this->hasMany(AppNotification::class);
     }
 
+    public function geofenceEvents(): HasMany
+    {
+        return $this->hasMany(GeofenceEvent::class);
+    }
+
+    public function dailyShiftReports(): HasMany
+    {
+        return $this->hasMany(DailyShiftReport::class);
+    }
+
     public function recordLiveLocation(float $lat, float $lng, ?float $accuracy = null): void
     {
         $this->forceFill([

@@ -27,12 +27,29 @@ class TaskController extends Controller
     public function show(Request $request, TaskAssignment $task, AttendanceService $attendance)
     {
         abort_unless($task->user_id === $request->user()->id, 403);
-        $task->load(['outlet', 'creator:id,name']);
+        $task->load(['outlet', 'creator:id,name', 'geofenceEvents' => fn ($q) => $q->orderBy('recorded_at'), 'transferredTo:id,name', 'transferredFrom.user:id,name']);
 
         return view('pwa.tasks.show', [
             'task' => $task,
             'attended' => (bool) $attendance->today($request->user()),
             'portalUrl' => $attendance->portalUrl(),
+        ]);
+    }
+
+    public function uploadProof(Request $request, TaskAssignment $task, TaskService $tasks): JsonResponse
+    {
+        $request->validate([
+            'proof' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:12288'],
+        ], [
+            'proof.required' => 'Pilih foto bukti terlebih dahulu.',
+        ]);
+
+        $updated = $tasks->attachOptionalProof($task, $request->user(), $request->file('proof'));
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Foto bukti berhasil disimpan.',
+            'proof_url' => $updated->proofUrl(),
         ]);
     }
 

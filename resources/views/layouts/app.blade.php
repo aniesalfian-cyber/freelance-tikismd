@@ -41,6 +41,18 @@
     gpsActive: false,
     lastGpsTime: @js($currentUser->last_location_at?->format('H:i:s') ?? ''),
     currentCoords: null,
+    geoState: {
+        permission: 'prompt',
+        gpsActive: false,
+        accuracy: null,
+        accuracyRejected: false,
+        pendingQueueCount: 0,
+        syncing: false,
+        wakeLockActive: false,
+        activeDwellLabel: null,
+        lastFixTime: '',
+        timeline: [],
+    },
     notifOpen: false,
     unreadCount: @js($initialUnread),
     notifications: @js($initialNotifs),
@@ -79,10 +91,11 @@
     async sendHeartbeat() {
         if (!this.online) return;
         const payload = {};
-        if (this.isWorking && this.currentCoords) {
-            payload.latitude = this.currentCoords.lat;
-            payload.longitude = this.currentCoords.lng;
-            payload.accuracy = this.currentCoords.acc;
+        const coords = window.__hsmLatestCoords || this.currentCoords;
+        if (this.isWorking && coords) {
+            payload.latitude = coords.lat;
+            payload.longitude = coords.lng;
+            payload.accuracy = coords.acc;
         }
         try {
             const res = await fetch('{{ route('pwa.heartbeat') }}', {
@@ -116,29 +129,17 @@
     },
     initLiveTracking() {
         window.addEventListener('appinstalled', () => { this.isStandalone = true; });
-        if (this.isWorking && 'geolocation' in navigator) {
-            navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    this.currentCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
-                    this.gpsActive = true;
-                    this.sendHeartbeat();
-                },
-                () => {},
-                { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
-            );
-            navigator.geolocation.watchPosition(
-                (pos) => {
-                    this.currentCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
-                    this.gpsActive = true;
-                },
-                () => {},
-                { enableHighAccuracy: true, maximumAge: 10000 }
-            );
-        }
+        @if($currentUser->isFreelancer())
+            if (window.HsmGeofenceTracker) {
+                window.HsmGeofenceTracker.start();
+            }
+        @endif
         setTimeout(() => this.sendHeartbeat(), 2500);
         setInterval(() => this.sendHeartbeat(), 15000);
     }
-}" x-init="initLiveTracking()" @online.window="online = true" @offline.window="online = false">
+}" x-init="initLiveTracking()"
+   @hsm-geofence-state.window="geoState = $event.detail; if ($event.detail.gpsActive) { gpsActive = true; }"
+   @online.window="online = true" @offline.window="online = false">
 
     <!-- Paper 3D Desktop/Tablet Sidebar -->
     @include('partials.sidebar', ['menuItems' => $menuItems])
@@ -178,13 +179,19 @@
                     </button>
                 </template>
 
-                <!-- Indikator Live GPS Aktif untuk Kurir yang Sedang Masuk Kerja -->
                 @if($currentUser->isFreelancer())
-                    <template x-if="isWorking">
+                    <template x-if="geoState.pendingQueueCount > 0">
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300 shadow-xs"
+                              title="Log kunjungan tersimpan di perangkat dan akan disinkronkan otomatis saat internet stabil">
+                            <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                            <span x-text="'Offline (' + geoState.pendingQueueCount + ')'"></span>
+                        </span>
+                    </template>
+                    <template x-if="geoState.gpsActive">
                         <span class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300 shadow-xs"
-                              title="Lokasi Anda otomatis dikirim ke Dashboard Monitoring HRD selama jam kerja">
+                              title="Auto-geofencing aktif selama jam kerja">
                             <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-                            <span>GPS Live</span>
+                            <span>Auto-GPS Aktif</span>
                         </span>
                     </template>
                 @endif

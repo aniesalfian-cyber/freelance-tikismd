@@ -29,6 +29,28 @@ class GeofencingService
         return $this->calculateDistance($lat1, $lon1, $lat2, $lon2) <= $radiusMeters;
     }
 
+    public function isOutsideRadiusWithBuffer(float $lat1, float $lon1, float $lat2, float $lon2, int $radiusMeters, ?int $bufferMeters = null): bool
+    {
+        $buffer = $bufferMeters ?? $this->exitBufferMeters();
+
+        return $this->calculateDistance($lat1, $lon1, $lat2, $lon2) > ($radiusMeters + $buffer);
+    }
+
+    public function dwellThresholdSeconds(): int
+    {
+        return max(10, (int) Setting::get('geofence_dwell_seconds', 45));
+    }
+
+    public function exitBufferMeters(): int
+    {
+        return max(5, (int) Setting::get('geofence_exit_buffer_meters', 20));
+    }
+
+    public function maxAccuracyMeters(): float
+    {
+        return max(5.0, (float) Setting::get('max_gps_accuracy', 50));
+    }
+
     /**
      * Validasi akurasi hardware GPS (indikasi sinyal buruk / mock location).
      *

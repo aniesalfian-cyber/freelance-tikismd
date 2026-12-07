@@ -76,20 +76,62 @@
             </div>
 
             <!-- Timestamps & GPS Distances -->
+            @if($task->has_discrepancy)
+                <div class="p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-950 text-xs flex items-start gap-2.5">
+                    <x-icon name="alert" class="w-4 h-4 text-red-700 flex-none mt-0.5" aria-hidden="true" />
+                    <div>
+                        <div class="font-extrabold">Bendera Audit Ketidaksesuaian (Discrepancy)</div>
+                        <p class="mt-0.5">{{ $task->discrepancy_reason }}</p>
+                    </div>
+                </div>
+            @endif
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
                 <div class="space-y-1.5">
-                    <div class="font-bold text-orange-700 uppercase">Telemetri Mulai Pengerjaan</div>
-                    <div>Waktu Mulai: <b class="text-white">{{ $task->started_at?->format('d/m/Y H:i:s') ?? '-' }}</b></div>
-                    <div>Koordinat: <span class="font-mono text-slate-300">{{ $task->start_latitude ? $task->start_latitude.', '.$task->start_longitude : '-' }}</span></div>
-                    <div>Jarak ke Lokasi: <b class="text-white">{{ $task->start_distance_meters !== null ? $task->start_distance_meters.' meter' : '-' }}</b></div>
+                    <div class="font-bold text-orange-700 uppercase">Log Geofence Otomatis</div>
+                    <div>Auto Check-In: <b class="text-white">{{ $task->auto_checkin_at?->format('d/m/Y H:i:s') ?? ($task->started_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
+                    <div>Auto Check-Out: <b class="text-white">{{ $task->auto_checkout_at?->format('d/m/Y H:i:s') ?? '-' }}</b></div>
+                    <div>Durasi Kunjungan (Dwell): <b class="text-white">{{ $task->auto_dwell_seconds ? max(1, (int) ceil($task->auto_dwell_seconds / 60)).' menit ('.$task->auto_dwell_seconds.' detik)' : '-' }}</b></div>
+                    <div>Jarak ke Titik: <b class="text-white">{{ $task->start_distance_meters !== null ? $task->start_distance_meters.' meter' : '-' }}</b></div>
                 </div>
                 <div class="space-y-1.5 sm:border-l sm:border-white/10 sm:pl-6">
-                    <div class="font-bold text-emerald-700 uppercase">Telemetri Selesai Pengerjaan</div>
-                    <div>Waktu Selesai: <b class="text-white">{{ $task->completed_at?->format('d/m/Y H:i:s') ?? '-' }}</b></div>
-                    <div>Koordinat: <span class="font-mono text-slate-300">{{ $task->end_latitude ? $task->end_latitude.', '.$task->end_longitude : '-' }}</span></div>
-                    <div>Jarak ke Lokasi: <b class="text-white">{{ $task->end_distance_meters !== null ? $task->end_distance_meters.' meter' : '-' }}</b></div>
+                    <div class="font-bold text-emerald-700 uppercase">Rekonsiliasi Laporan Akhir Hari</div>
+                    <div>Status Dilaporkan: <b class="text-white">{{ $task->resolutionLabel() ?? 'Belum dilaporkan' }}</b></div>
+                    <div>Waktu Lapor: <b class="text-white">{{ $task->reported_at?->format('d/m/Y H:i:s') ?? ($task->completed_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
+                    @if($task->failure_reason)
+                        <div>Alasan Gagal: <b class="text-red-700">{{ $task->failure_reason }}</b></div>
+                    @endif
+                    @if($task->transferredTo)
+                        <div>Dialihkan ke: <b class="text-amber-800">{{ $task->transferredTo->name }}</b> {{ $task->transfer_notes ? '('.$task->transfer_notes.')' : '' }}</div>
+                    @endif
+                    @if($task->transferredFrom?->user)
+                        <div>Alihan dari: <b class="text-sky-800">{{ $task->transferredFrom->user->name }}</b></div>
+                    @endif
                 </div>
             </div>
+
+            @if($task->geofenceEvents && $task->geofenceEvents->isNotEmpty())
+                <div class="border-t border-white/10 pt-4 space-y-2 text-xs">
+                    <div class="font-bold text-white">Riwayat Event Geofence pada Tugas Ini ({{ $task->geofenceEvents->count() }})</div>
+                    <div class="space-y-1.5">
+                        @foreach($task->geofenceEvents as $gev)
+                            <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                                <div>
+                                    <span class="font-bold text-slate-900">{{ $gev->typeLabel() }}</span>
+                                    <span class="text-slate-600">&bull; Jarak {{ $gev->distance_meters }} m (akurasi ±{{ round($gev->accuracy_meters ?? 0) }} m)</span>
+                                    @if($gev->dwell_seconds)
+                                        <span class="font-semibold text-emerald-800">&bull; Dwell {{ $gev->dwellMinutesFormatted() }}</span>
+                                    @endif
+                                    @if($gev->is_offline_queued)
+                                        <span class="badge badge-warning text-[9px] ml-1">Offline Sync</span>
+                                    @endif
+                                </div>
+                                <span class="font-mono font-bold text-slate-800">{{ $gev->recorded_at->format('H:i:s') }} WITA</span>
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
 
             @if($task->notes)
                 <div class="border-t border-white/10 pt-4 text-xs space-y-1">

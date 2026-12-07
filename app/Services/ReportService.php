@@ -188,37 +188,55 @@ class ReportService
 
     protected function tasksReport(array $f): array
     {
-        $tasks = TaskAssignment::query()->with(['user:id,name', 'outlet:id,name,code,type,is_main_office'])
+        $tasks = TaskAssignment::query()->with(['user:id,name', 'outlet:id,name,code,type,is_main_office', 'transferredTo:id,name'])
             ->whereBetween('assigned_date', [$f['from'], $f['to']])
             ->when($f['outlet_id'], fn ($q) => $q->where('outlet_id', $f['outlet_id']))
             ->when($f['user_id'], fn ($q) => $q->where('user_id', $f['user_id']))
             ->orderBy('assigned_date')->orderBy('scheduled_start_time')->get();
 
-        $rows = $tasks->values()->map(fn (TaskAssignment $t, $i) => [
-            'no' => $i + 1,
-            'number' => $t->task_number,
-            'date' => $t->assigned_date->format('d/m/Y'),
-            'user' => $t->user?->name,
-            'outlet' => $t->outlet?->name,
-            'title' => $t->title,
-            'type' => $t->task_type === TaskAssignment::TYPE_FIXED ? 'Pasti' : 'Tidak Pasti',
-            'started' => $t->started_at?->format('H:i') ?? '-',
-            'finished' => $t->completed_at?->format('H:i') ?? '-',
-            'duration' => $t->actual_duration_minutes !== null ? $t->actual_duration_minutes.' / '.$t->estimated_duration_minutes.' mnt' : '- / '.$t->estimated_duration_minutes.' mnt',
-            'location' => $t->is_location_valid === null ? '-' : ($t->is_location_valid ? 'Valid' : 'Tidak Valid'),
-            'status' => $t->statusLabel(),
-        ]);
+        $rows = $tasks->values()->map(function (TaskAssignment $t, $i) {
+            $geofenceStr = $t->auto_checkin_at
+                ? ('Check-In '.$t->auto_checkin_at->format('H:i').($t->auto_dwell_seconds ? ' ('.max(1, (int) ceil($t->auto_dwell_seconds / 60)).'m)' : ''))
+                : ($t->is_location_valid ? 'Valid Manual' : 'Tanpa Check-In');
+
+            $statusDetail = $t->statusLabel();
+            if ($t->resolution_status === TaskAssignment::RESOLUTION_GAGAL && $t->failure_reason) {
+                $statusDetail .= ' ('.$t->failure_reason.')';
+            } elseif ($t->resolution_status === TaskAssignment::RESOLUTION_TRANSFER && $t->transferredTo) {
+                $statusDetail .= ' -> '.$t->transferredTo->name;
+            }
+
+            $auditLabel = $t->has_discrepancy
+                ? 'Anomali (Tanpa Auto Check-In)'
+                : ($t->assigned_date->lt(today()) && ! $t->isReported() && ! $t->isFinal() ? 'Belum Lapor Akhir Hari' : 'Sesuai');
+
+            return [
+                'no' => $i + 1,
+                'number' => $t->task_number,
+                'date' => $t->assigned_date->format('d/m/Y'),
+                'user' => $t->user?->name,
+                'outlet' => $t->outlet?->name,
+                'title' => $t->title,
+                'geofence' => $geofenceStr,
+                'duration' => $t->actual_duration_minutes !== null ? $t->actual_duration_minutes.' / '.$t->estimated_duration_minutes.' mnt' : '- / '.$t->estimated_duration_minutes.' mnt',
+                'status' => $statusDetail,
+                'audit' => $auditLabel,
+            ];
+        });
 
         $completed = $tasks->where('status', TaskAssignment::STATUS_COMPLETED);
         $onTime = $completed->filter(fn ($t) => (int) $t->deviationMinutes() <= 0)->count();
-        $locBad = $completed->where('is_location_valid', false)->count();
+        $discrepancies = $tasks->where('has_discrepancy', true)->count();
+        $locBad = $completed->where('is_location_valid', false)->count() + $discrepancies;
 
         $notes = [];
         if ($tasks->isEmpty()) {
             $notes[] = 'Tidak ada data penugasan pada periode dan filter yang dipilih.';
         } else {
             $notes[] = 'Rasio penyelesaian '.round($completed->count() / max(1, $tasks->where('status', '!=', 'cancelled')->count()) * 100, 1).'% dari seluruh tugas aktif.';
-            $notes[] = $locBad ? "{$locBad} tugas selesai di luar radius gerai dan perlu ditinjau." : 'Seluruh tugas selesai berada dalam radius gerai.';
+            $notes[] = $discrepancies > 0
+                ? "Terdeteksi {$discrepancies} anomali pelaporan (dilaporkan selesai/pickup kosong tanpa bukti Auto Check-In di radius lokasi)."
+                : 'Seluruh laporan akhir hari sinkron dengan rekaman kunjungan geofence otomatis.';
         }
 
         return [
@@ -227,23 +245,21 @@ class ReportService
                 ['key' => 'number', 'label' => 'No. Tugas', 'align' => 'left'],
                 ['key' => 'date', 'label' => 'Tanggal', 'align' => 'center'],
                 ['key' => 'user', 'label' => 'Karyawan', 'align' => 'left'],
-                ['key' => 'outlet', 'label' => 'Gerai', 'align' => 'left'],
+                ['key' => 'outlet', 'label' => 'Gerai / Corp', 'align' => 'left'],
                 ['key' => 'title', 'label' => 'Tugas', 'align' => 'left'],
-                ['key' => 'type', 'label' => 'Tipe', 'align' => 'center'],
-                ['key' => 'started', 'label' => 'Mulai', 'align' => 'center'],
-                ['key' => 'finished', 'label' => 'Selesai', 'align' => 'center'],
+                ['key' => 'geofence', 'label' => 'Log Geofence', 'align' => 'center'],
                 ['key' => 'duration', 'label' => 'Durasi / SLA', 'align' => 'center'],
-                ['key' => 'location', 'label' => 'Lokasi', 'align' => 'center'],
-                ['key' => 'status', 'label' => 'Status', 'align' => 'center'],
+                ['key' => 'status', 'label' => 'Hasil Akhir Hari', 'align' => 'left'],
+                ['key' => 'audit', 'label' => 'Audit', 'align' => 'center'],
             ],
             'rows' => $rows->all(),
             'summary' => [
                 ['label' => 'Total Penugasan', 'value' => (string) $tasks->count()],
-                ['label' => 'Selesai', 'value' => (string) $completed->count()],
-                ['label' => 'Sedang Diproses', 'value' => (string) $tasks->where('status', 'in_progress')->count()],
-                ['label' => 'Belum Diproses', 'value' => (string) $tasks->where('status', 'pending')->count()],
+                ['label' => 'Berhasil / Pickup Kosong', 'value' => (string) $completed->count()],
+                ['label' => 'Dilaporkan Gagal', 'value' => (string) $tasks->where('resolution_status', 'gagal')->count()],
+                ['label' => 'Transfer Tugas', 'value' => (string) $tasks->where('resolution_status', 'transfer')->count()],
                 ['label' => 'Tepat SLA', 'value' => $completed->count() ? round($onTime / $completed->count() * 100, 1).'%' : '-'],
-                ['label' => 'Pelanggaran Lokasi', 'value' => $locBad.' kasus'],
+                ['label' => 'Anomali Audit', 'value' => $discrepancies.' kasus'],
             ],
             'notes' => $notes,
         ];

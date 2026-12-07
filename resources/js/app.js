@@ -2,11 +2,13 @@ import Alpine from 'alpinejs';
 import Chart from 'chart.js/auto';
 import Swal from 'sweetalert2';
 import L from 'leaflet';
+import { createGeofenceTracker } from './geofence-tracker';
 
 window.Alpine = Alpine;
 window.Chart = Chart;
 window.Swal = Swal;
 window.L = L;
+window.HsmGeofenceTracker = createGeofenceTracker();
 
 // Koordinat Default: Pusat Kota Samarinda, Kalimantan Timur
 window.HSM_SAMARINDA = {

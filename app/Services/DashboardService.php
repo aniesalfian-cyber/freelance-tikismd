@@ -3,8 +3,11 @@
 namespace App\Services;
 
 use App\Models\Attendance;
+use App\Models\DailyShiftReport;
+use App\Models\GeofenceEvent;
 use App\Models\Outlet;
 use App\Models\PerformanceLog;
+use App\Models\Setting;
 use App\Models\TaskAssignment;
 use App\Models\User;
 use Carbon\Carbon;
@@ -184,25 +187,59 @@ class DashboardService
     /** Ringkasan operasional hari ini (HRD). */
     public function today(): array
     {
-        $base = TaskAssignment::query()->notCancelled()->whereDate('assigned_date', today());
+        $todayStr = today()->toDateString();
+        $base = TaskAssignment::query()->notCancelled()->whereDate('assigned_date', $todayStr);
         $freelancers = User::freelancers()->active()->get();
-        $day = $this->attendanceBridge->forDate(today());
+        $day = $this->attendanceBridge->forDate($todayStr);
         $present = $day['present'];
         $nonWorking = $day['non_working'];
 
+        $deadlineStr = (string) Setting::get('eod_report_deadline_time', '18:00');
+        $isPastEodDeadline = now()->format('H:i') > substr($deadlineStr, 0, 5);
+
+        $submittedReports = DailyShiftReport::whereDate('report_date', $todayStr)->get()->keyBy('user_id');
+        $unreportedUserIds = (clone $base)
+            ->whereNull('reported_at')
+            ->where('status', '!=', TaskAssignment::STATUS_COMPLETED)
+            ->distinct()
+            ->pluck('user_id');
+
+        $overdueEodCouriers = $freelancers->filter(function (User $u) use ($unreportedUserIds, $submittedReports, $present, $isPastEodDeadline) {
+            if (! $unreportedUserIds->contains($u->id) || $submittedReports->has($u->id)) {
+                return false;
+            }
+            $att = $present->get($u->id);
+            $checkedOutHsm = $att !== null && $att->check_out_at !== null;
+
+            return $isPastEodDeadline || $checkedOutHsm;
+        })->values();
+
+        $recentGeofence = GeofenceEvent::query()
+            ->with(['user:id,name,specialization', 'outlet:id,name,code,type,is_main_office'])
+            ->whereDate('work_date', $todayStr)
+            ->orderByDesc('recorded_at')
+            ->limit(12)
+            ->get();
+
         return [
             'task_counts' => [
-                'pending' => (clone $base)->where('status', 'pending')->count(),
-                'in_progress' => (clone $base)->where('status', 'in_progress')->count(),
+                'pending' => (clone $base)->where('status', 'pending')->whereNull('resolution_status')->count(),
+                'in_progress' => (clone $base)->where('status', 'in_progress')->whereNull('resolution_status')->count(),
                 'completed' => (clone $base)->where('status', 'completed')->count(),
+                'failed' => (clone $base)->where('resolution_status', TaskAssignment::RESOLUTION_GAGAL)->count(),
+                'discrepancy' => (clone $base)->where('has_discrepancy', true)->count(),
                 'total' => (clone $base)->count(),
             ],
             'present' => $present->count(),
             'on_leave' => $nonWorking->values(),
             'absent' => $freelancers->reject(fn ($u) => $present->has($u->id) || $nonWorking->has($u->id))->values(),
             'late_attendance' => $present->where('status', Attendance::STATUS_LATE)->count(),
-            'late_tasks' => (clone $base)->where('status', 'pending')->whereTime('scheduled_start_time', '<', now()->format('H:i:s'))->count(),
+            'late_tasks' => (clone $base)->where('status', 'pending')->whereNull('resolution_status')->whereTime('scheduled_start_time', '<', now()->format('H:i:s'))->count(),
             'freelancers_total' => $freelancers->count(),
+            'eod_submitted_count' => $submittedReports->count(),
+            'eod_deadline' => substr($deadlineStr, 0, 5),
+            'overdue_eod_couriers' => $overdueEodCouriers,
+            'recent_geofence_events' => $recentGeofence,
         ];
     }
 

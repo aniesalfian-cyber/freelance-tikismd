@@ -52,9 +52,11 @@ class PerformanceScoringService
         });
         $timeScore = $timeScores->isEmpty() ? 0.0 : $timeScores->avg();
 
-        // 3. Kepatuhan lokasi (tugas valid / total tugas)
-        $validLocation = $tasks->where('is_location_valid', true)->count();
+        // 3. Kepatuhan lokasi (tugas valid tanpa anomali geofence / total tugas)
+        $validLocation = $tasks->filter(fn (TaskAssignment $t) => $t->is_location_valid === true && ! $t->has_discrepancy)->count();
         $locationScore = $validLocation / $total * 100;
+        $discrepancyCount = $tasks->where('has_discrepancy', true)->count();
+        $failedCount = $tasks->where('resolution_status', TaskAssignment::RESOLUTION_GAGAL)->count();
 
         // 4. Kedisiplinan presensi (bersumber dari Portal Absensi HSM)
         $attendance = $this->attendanceBridge->forUserOnDate($user, $date);
@@ -80,7 +82,7 @@ class PerformanceScoringService
                 'attendance_score' => round($attendanceScore, 2),
                 'final_kpi_score' => $final,
                 'grade' => self::gradeFor($final),
-                'remarks' => $this->remarks($completedCount, $total, $onTime, $validLocation, $attendance),
+                'remarks' => $this->remarks($completedCount, $total, $onTime, $validLocation, $attendance, $failedCount, $discrepancyCount),
             ]
         );
     }
@@ -155,13 +157,26 @@ class PerformanceScoringService
         return array_map(fn ($w) => $w / $sum, $raw);
     }
 
-    protected function remarks(int $completed, int $total, int $onTime, int $validLocation, ?Attendance $attendance): string
-    {
+    protected function remarks(
+        int $completed,
+        int $total,
+        int $onTime,
+        int $validLocation,
+        ?Attendance $attendance,
+        int $failedCount = 0,
+        int $discrepancyCount = 0
+    ): string {
         $parts = ["{$completed}/{$total} tugas selesai"];
+        if ($failedCount > 0) {
+            $parts[] = "{$failedCount} tugas dilaporkan gagal";
+        }
         if ($completed > 0) {
             $parts[] = "{$onTime} tepat SLA";
         }
         $parts[] = "{$validLocation} tugas di lokasi valid";
+        if ($discrepancyCount > 0) {
+            $parts[] = "{$discrepancyCount} anomali tanpa auto check-in";
+        }
         $parts[] = match (true) {
             ! $attendance || ! $attendance->hasCheckedIn() => 'tidak ada presensi',
             $attendance->status === Attendance::STATUS_ON_TIME => 'presensi tepat waktu',

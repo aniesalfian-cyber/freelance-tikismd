@@ -25,6 +25,7 @@ class LiveSyncController extends Controller
 
         $hasActiveTasks = TaskAssignment::where('user_id', $user->id)
             ->whereDate('assigned_date', today())
+            ->whereNull('reported_at')
             ->whereIn('status', [TaskAssignment::STATUS_PENDING, TaskAssignment::STATUS_IN_PROGRESS])
             ->exists();
 
