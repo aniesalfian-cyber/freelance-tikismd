@@ -264,4 +264,98 @@ class CourierMonitoringAndActivityReportTest extends TestCase
         $this->assertStringContainsString('application/pdf', (string) $pdfRes->headers->get('content-type'));
         $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
     }
+
+    public function test_monitoring_pickup_includes_gerai_and_corporate_coordinates_and_layer_controls(): void
+    {
+        $hrd = User::where('role', User::ROLE_HRD)->firstOrFail();
+        $pickupCourier = User::where('role', User::ROLE_FREELANCER)
+            ->where('specialization', User::DIVISION_R2_PICKUP_CORP)
+            ->firstOrFail();
+
+        $office = Outlet::mainOffice();
+        $gerai = Outlet::active()->branches()->gerai()->first() ?? Outlet::create([
+            'code' => 'GR-COORD-1',
+            'name' => 'Gerai Koordinat Test',
+            'type' => Outlet::TYPE_GERAI,
+            'address' => 'Jl. Pahlawan Samarinda',
+            'latitude' => $office->latitude + 0.011,
+            'longitude' => $office->longitude + 0.008,
+            'radius_meters' => 55,
+            'is_main_office' => false,
+            'is_active' => true,
+        ]);
+
+        $corporate = Outlet::active()->branches()->corporate()->first() ?? Outlet::create([
+            'code' => 'CRP-COORD-1',
+            'name' => 'Corporate Rekan Test',
+            'type' => Outlet::TYPE_CORPORATE,
+            'address' => 'Jl. Jenderal Sudirman Samarinda',
+            'latitude' => $office->latitude - 0.014,
+            'longitude' => $office->longitude + 0.012,
+            'radius_meters' => 75,
+            'is_main_office' => false,
+            'is_active' => true,
+        ]);
+
+        $this->seedHsmCheckIn($pickupCourier, ['actual_check_in' => today()->toDateString().' 07:45:00']);
+
+        $this->actingAs($pickupCourier)->postJson('/pwa/geofence/sync', [
+            'events' => [
+                [
+                    'client_event_uuid' => 'coord-gerai-in-1',
+                    'event_type' => GeofenceEvent::TYPE_LOCATION_CHECKIN,
+                    'outlet_id' => $gerai->id,
+                    'latitude' => $gerai->latitude,
+                    'longitude' => $gerai->longitude,
+                    'accuracy' => 9,
+                    'recorded_at' => today()->setTime(8, 20, 0)->toIso8601String(),
+                    'dwell_seconds' => 60,
+                ],
+            ],
+        ])->assertOk();
+
+        $pickupJson = $this->actingAs($hrd)->getJson('/hrd/monitoring/pickup/data?date='.today()->toDateString());
+        $pickupJson->assertOk();
+
+        $outlets = collect($pickupJson->json('data.outlets'));
+        $geraiItem = $outlets->firstWhere('id', $gerai->id);
+        $corpItem = $outlets->firstWhere('id', $corporate->id);
+
+        $this->assertNotNull($geraiItem);
+        $this->assertSame(Outlet::TYPE_GERAI, $geraiItem['type']);
+        $this->assertEqualsWithDelta((float) $gerai->latitude, (float) $geraiItem['lat'], 0.000001);
+        $this->assertEqualsWithDelta((float) $gerai->longitude, (float) $geraiItem['lng'], 0.000001);
+        $this->assertSame((int) $gerai->radius_meters, $geraiItem['radius']);
+        $this->assertTrue($geraiItem['visited_today']);
+
+        $this->assertNotNull($corpItem);
+        $this->assertSame(Outlet::TYPE_CORPORATE, $corpItem['type']);
+        $this->assertEqualsWithDelta((float) $corporate->latitude, (float) $corpItem['lat'], 0.000001);
+        $this->assertEqualsWithDelta((float) $corporate->longitude, (float) $corpItem['lng'], 0.000001);
+        $this->assertSame((int) $corporate->radius_meters, $corpItem['radius']);
+        $this->assertFalse($corpItem['visited_today']);
+
+        // Kantor utama tidak masuk ke daftar outlet gerai/corp
+        $this->assertNull($outlets->firstWhere('id', $office->id));
+
+        $this->assertGreaterThanOrEqual(1, $pickupJson->json('data.summary.gerai_count'));
+        $this->assertGreaterThanOrEqual(1, $pickupJson->json('data.summary.corporate_count'));
+
+        // Empty-courier branch tetap menyertakan daftar koordinat outlet pada mode pickup
+        $emptyCourierJson = $this->actingAs($hrd)->getJson('/hrd/monitoring/pickup/data?date='.today()->toDateString().'&user_id=999999');
+        $emptyCourierJson->assertOk();
+        $this->assertNotEmpty($emptyCourierJson->json('data.outlets'));
+
+        // Halaman Monitoring Pickup menampilkan kontrol layer & daftar titik koordinat
+        $this->actingAs($hrd)->get('/hrd/monitoring/pickup')
+            ->assertOk()
+            ->assertSee('Gerai Cabang')
+            ->assertSee('Corporate (Rekan)')
+            ->assertSee('Daftar Titik Koordinat Gerai & Corporate', false);
+
+        // Mode Delivery tetap tidak mencampur marker outlet gerai/corporate pickup
+        $deliveryJson = $this->actingAs($hrd)->getJson('/hrd/monitoring/delivery/data?date='.today()->toDateString());
+        $deliveryJson->assertOk();
+        $this->assertSame([], $deliveryJson->json('data.outlets'));
+    }
 }

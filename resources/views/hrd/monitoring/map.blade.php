@@ -114,6 +114,30 @@
                 </div>
             </div>
 
+            @if($mode === 'pickup')
+                <!-- Kontrol Layer Lokasi Gerai & Corporate -->
+                <div class="flex flex-wrap items-center gap-2.5 pt-1">
+                    <label class="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl border border-slate-200 bg-white/80 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        <input type="checkbox" x-model="showGerai" @change="renderOutletLayers()" class="w-4 h-4 rounded border-slate-300 text-cyan-700 focus:ring-cyan-600">
+                        <span class="w-5 h-5 rounded-md inline-flex items-center justify-center text-[11px] font-black" style="background:#0e7490;color:#ffffff;">G</span>
+                        <span>Gerai Cabang</span>
+                        <span class="font-bold text-cyan-800" x-text="'(' + geraiCount + ')'"></span>
+                    </label>
+
+                    <label class="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl border border-slate-200 bg-white/80 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        <input type="checkbox" x-model="showCorporate" @change="renderOutletLayers()" class="w-4 h-4 rounded border-slate-300 text-violet-700 focus:ring-violet-600">
+                        <span class="w-5 h-5 rounded-md inline-flex items-center justify-center text-[11px] font-black" style="background:#6d28d9;color:#ffffff;">C</span>
+                        <span>Corporate (Rekan)</span>
+                        <span class="font-bold text-violet-800" x-text="'(' + corporateCount + ')'"></span>
+                    </label>
+
+                    <label class="inline-flex items-center gap-2 min-h-11 px-3 py-2 rounded-xl border border-slate-200 bg-white/80 hover:bg-slate-50 cursor-pointer text-xs font-semibold text-slate-800 select-none">
+                        <input type="checkbox" x-model="showOutletRadius" @change="renderOutletLayers()" class="w-4 h-4 rounded border-slate-300 text-slate-700 focus:ring-slate-600">
+                        <span>Radius Geofence</span>
+                    </label>
+                </div>
+            @endif
+
             <div class="grid grid-cols-1 lg:grid-cols-4 gap-3.5" :class="isFullscreen ? 'flex-1 min-h-0' : ''">
                 <!-- Area Peta Utama (3/4 Lebar Desktop) -->
                 <div class="lg:col-span-3 relative rounded-2xl overflow-hidden border border-slate-300 shadow-inner"
@@ -172,13 +196,106 @@
                     </div>
 
                     <div class="pt-2 border-t border-slate-200 text-[11px] text-slate-600 flex items-center justify-between gap-2">
-                        <span>K: Kantor Utama HSM</span>
+                        <span>{{ $mode === 'pickup' ? 'K: Kantor • G: Gerai • C: Corp' : 'K: Kantor Utama HSM' }}</span>
                         <span x-text="isToday ? 'Auto-refresh 15 detik' : 'Mode Arsip Tanggal'"></span>
                     </div>
                 </div>
             </div>
         </div>
     </div>
+
+    @if($mode === 'pickup')
+        <!-- Daftar Titik Koordinat Gerai & Corporate -->
+        <div class="glass p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                    <h2 class="text-sm sm:text-base font-extrabold text-slate-900">Daftar Titik Koordinat Gerai &amp; Corporate</h2>
+                    <p class="text-xs text-slate-600">
+                        Menampilkan <span class="font-bold text-slate-900" x-text="filteredOutlets.length"></span> dari
+                        <span class="font-bold text-slate-900" x-text="outlets.length"></span> lokasi aktif (Gerai Cabang &amp; Corporate Rekan).
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2.5 sm:items-center sm:justify-between">
+                <input type="search"
+                       x-model="outletSearch"
+                       placeholder="Cari nama, kode, koordinat, atau alamat lokasi..."
+                       class="input min-h-11 flex-1 sm:max-w-md"
+                       aria-label="Cari titik lokasi gerai atau corporate">
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button"
+                            @click="outletTypeFilter = 'all'"
+                            class="min-h-11 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            :class="outletTypeFilter === 'all' ? 'bg-slate-900 border-slate-900' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                            :style="outletTypeFilter === 'all' ? 'color:#ffffff' : ''">
+                        Semua (<span x-text="outlets.length"></span>)
+                    </button>
+                    <button type="button"
+                            @click="outletTypeFilter = 'gerai'"
+                            class="min-h-11 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            :class="outletTypeFilter === 'gerai' ? 'border-cyan-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                            :style="outletTypeFilter === 'gerai' ? 'background:#0e7490;color:#ffffff' : ''">
+                        Gerai (<span x-text="geraiCount"></span>)
+                    </button>
+                    <button type="button"
+                            @click="outletTypeFilter = 'corporate'"
+                            class="min-h-11 px-3.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            :class="outletTypeFilter === 'corporate' ? 'border-violet-700' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'"
+                            :style="outletTypeFilter === 'corporate' ? 'background:#6d28d9;color:#ffffff' : ''">
+                        Corporate (<span x-text="corporateCount"></span>)
+                    </button>
+                </div>
+            </div>
+
+            <div class="max-h-[380px] overflow-y-auto divide-y divide-slate-200/80 border border-slate-200 rounded-xl bg-white/80">
+                <template x-if="filteredOutlets.length === 0">
+                    <div class="py-8 px-4 text-center text-xs text-slate-500">
+                        Tidak ada titik Gerai atau Corporate yang sesuai dengan pencarian.
+                    </div>
+                </template>
+
+                <template x-for="o in filteredOutlets" :key="o.id">
+                    <div class="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-slate-50/90 transition">
+                        <div class="flex items-start gap-2.5 min-w-0">
+                            <span class="w-6 h-6 rounded-lg inline-flex items-center justify-center text-xs font-black flex-none mt-0.5"
+                                  :style="'background:' + (o.type === 'corporate' ? '#6d28d9' : '#0e7490') + ';color:#ffffff;'"
+                                  x-text="o.type === 'corporate' ? 'C' : 'G'"></span>
+                            <div class="min-w-0 space-y-0.5">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="text-xs sm:text-sm font-extrabold text-slate-900" x-text="o.name"></span>
+                                    <span class="text-[11px] font-mono text-slate-500" x-text="'(' + o.code + ')'"></span>
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold"
+                                          :class="o.visited_today ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'"
+                                          x-text="o.visited_today ? 'Sudah dikunjungi' : 'Belum dikunjungi'"></span>
+                                </div>
+                                <div class="text-xs text-slate-600 line-clamp-1" x-text="o.address"></div>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:justify-end flex-none">
+                            <span class="font-mono text-xs font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5"
+                                  x-text="formatCoord(o.lat, o.lng)"></span>
+                            <span class="text-[11px] font-semibold text-slate-600 whitespace-nowrap"
+                                  x-text="'Radius ' + o.radius + ' m'"></span>
+                            <a :href="'https://www.google.com/maps?q=' + o.lat + ',' + o.lng"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               class="btn btn-ghost min-h-11 px-3 text-xs font-bold">
+                                Maps
+                            </a>
+                            <button type="button"
+                                    @click="focusOutlet(o)"
+                                    class="btn btn-primary min-h-11 px-3 text-xs font-bold">
+                                Fokus Peta
+                            </button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    @endif
 </div>
 
 @push('scripts')
@@ -191,20 +308,54 @@ window.courierRouteMonitor = function (cfg) {
         selectedUserId: cfg.selectedUserId,
         isToday: cfg.initialData.is_today,
         office: cfg.initialData.office,
+        outlets: cfg.initialData.outlets || [],
         couriers: cfg.initialData.couriers || [],
         summary: cfg.initialData.summary || {},
         lastUpdated: cfg.initialData.updated_at || '-',
         loading: false,
         isFullscreen: false,
         highlightedCourierId: null,
+        showGerai: true,
+        showCorporate: true,
+        showOutletRadius: false,
+        outletSearch: '',
+        outletTypeFilter: 'all',
         map: null,
+        outletLayerGroup: null,
+        outletMarkersById: {},
         layerGroup: null,
         markersById: {},
         pollTimer: null,
 
+        get geraiCount() {
+            return this.outlets.filter((o) => o.type !== 'corporate').length;
+        },
+
+        get corporateCount() {
+            return this.outlets.filter((o) => o.type === 'corporate').length;
+        },
+
+        get filteredOutlets() {
+            const q = this.outletSearch.trim().toLowerCase();
+            return this.outlets.filter((o) => {
+                if (this.outletTypeFilter !== 'all' && o.type !== this.outletTypeFilter) {
+                    return false;
+                }
+                if (!q) return true;
+                const hay = [
+                    o.name || '',
+                    o.code || '',
+                    o.address || '',
+                    this.formatCoord(o.lat, o.lng),
+                ].join(' ').toLowerCase();
+                return hay.includes(q);
+            });
+        },
+
         init() {
             window.hsmReady(() => {
                 this.initMap();
+                this.renderOutletLayers();
                 this.renderMapLayers(true);
             });
             if (this.isToday) {
@@ -218,13 +369,118 @@ window.courierRouteMonitor = function (cfg) {
             }[ch]));
         },
 
+        formatCoord(lat, lng) {
+            return `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}`;
+        },
+
         initMap() {
             const el = document.getElementById('monitoring-route-map');
             if (!el || !window.hsmCreateMap) return;
             const cLat = this.office ? this.office.lat : -0.502106;
             const cLng = this.office ? this.office.lng : 117.153709;
             this.map = window.hsmCreateMap(el, cLat, cLng, 13);
+            // Layer outlet ditaruh lebih bawah agar polyline dan marker kurir tetap dominan di atasnya.
+            this.outletLayerGroup = L.layerGroup().addTo(this.map);
             this.layerGroup = L.layerGroup().addTo(this.map);
+        },
+
+        renderOutletLayers() {
+            if (this.mode !== 'pickup' || !this.map || !this.outletLayerGroup) return;
+            this.outletLayerGroup.clearLayers();
+            this.outletMarkersById = {};
+
+            this.outlets.forEach((o) => {
+                if (!o.lat || !o.lng) return;
+                const isCorp = o.type === 'corporate';
+                if ((isCorp && !this.showCorporate) || (!isCorp && !this.showGerai)) {
+                    return;
+                }
+
+                const bgColor = isCorp ? '#6d28d9' : '#0e7490';
+                const letter = isCorp ? 'C' : 'G';
+                const coordText = this.formatCoord(o.lat, o.lng);
+                const shadow = o.visited_today
+                    ? 'box-shadow:0 0 0 2.5px #16a34a, 0 2px 6px rgba(15,23,42,0.35);'
+                    : 'box-shadow:0 2px 6px rgba(15,23,42,0.35);';
+
+                if (this.showOutletRadius) {
+                    L.circle([o.lat, o.lng], {
+                        radius: o.radius || 50,
+                        color: bgColor,
+                        fillColor: bgColor,
+                        fillOpacity: 0.08,
+                        weight: 1.5,
+                        dashArray: '4 4',
+                    }).addTo(this.outletLayerGroup);
+                }
+
+                const outletIcon = L.divIcon({
+                    className: '',
+                    html: `<div style="width:22px;height:22px;border-radius:7px;background:${bgColor};color:#ffffff;border:2px solid #ffffff;${shadow}display:flex;align-items:center;justify-content:center;font-weight:900;font-size:10px;cursor:pointer;">${letter}</div>`,
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11],
+                    popupAnchor: [0, -10],
+                });
+
+                const visitBadge = o.visited_today
+                    ? '<span style="display:inline-block;padding:2px 6px;border-radius:6px;background:#dcfce7;color:#166534;font-weight:700;font-size:10px;">Sudah dikunjungi hari ini</span>'
+                    : '<span style="display:inline-block;padding:2px 6px;border-radius:6px;background:#f1f5f9;color:#475569;font-weight:700;font-size:10px;">Belum dikunjungi</span>';
+
+                const popupHtml = `
+                    <div style="font-size:12px;min-width:220px;line-height:1.45;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                            <span style="display:inline-block;padding:2px 7px;border-radius:6px;background:${bgColor};color:#ffffff;font-weight:800;font-size:10px;">${this.esc(o.type_label)}</span>
+                            <span style="font-family:monospace;font-size:10px;color:#475569;">${this.esc(o.code)}</span>
+                        </div>
+                        <div style="font-weight:900;font-size:13px;color:#0f172a;">${this.esc(o.name)}</div>
+                        <div style="font-size:11px;color:#475569;margin-top:2px;">${this.esc(o.address || '-')}</div>
+                        <div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+                            <div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:700;">Koordinat GPS</div>
+                            <div style="font-family:monospace;font-weight:800;color:#0f172a;font-size:11px;">${this.esc(coordText)}</div>
+                            <div style="font-size:11px;color:#475569;margin-top:3px;">Radius Geofence: <b>${o.radius} m</b></div>
+                        </div>
+                        <div style="margin-bottom:6px;">${visitBadge}</div>
+                        <a href="https://www.google.com/maps?q=${o.lat},${o.lng}" target="_blank" rel="noopener noreferrer"
+                           style="display:inline-block;width:100%;text-align:center;background:#0f172a;color:#ffffff;font-weight:700;padding:6px 10px;border-radius:8px;text-decoration:none;font-size:11px;">
+                            Buka di Google Maps
+                        </a>
+                    </div>
+                `;
+
+                const marker = L.marker([o.lat, o.lng], { icon: outletIcon, zIndexOffset: 20 })
+                    .addTo(this.outletLayerGroup)
+                    .bindTooltip(`${this.esc(o.name)} (${coordText})`, { direction: 'top', offset: [0, -8] })
+                    .bindPopup(popupHtml);
+
+                this.outletMarkersById[o.id] = marker;
+            });
+        },
+
+        focusOutlet(o) {
+            if (!this.map || !o || !o.lat || !o.lng) return;
+            const isCorp = o.type === 'corporate';
+            let layerChanged = false;
+            if (isCorp && !this.showCorporate) {
+                this.showCorporate = true;
+                layerChanged = true;
+            }
+            if (!isCorp && !this.showGerai) {
+                this.showGerai = true;
+                layerChanged = true;
+            }
+            if (layerChanged) {
+                this.renderOutletLayers();
+            }
+
+            const mapEl = document.getElementById('monitoring-route-map');
+            if (mapEl && !this.isFullscreen) {
+                mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            this.map.setView([o.lat, o.lng], 16, { animate: true });
+            const marker = this.outletMarkersById[o.id];
+            if (marker) {
+                marker.openPopup();
+            }
         },
 
         renderMapLayers(fitBounds = false) {
@@ -251,7 +507,11 @@ window.courierRouteMonitor = function (cfg) {
                 });
                 L.marker([this.office.lat, this.office.lng], { icon: officeIcon })
                     .addTo(this.layerGroup)
-                    .bindPopup(`<b>${this.esc(this.office.name)}</b><br>Titik Awal Keberangkatan (Radius ${this.office.radius} m)`);
+                    .bindPopup(
+                        `<b>${this.esc(this.office.name)}</b><br>` +
+                        `Titik Awal Keberangkatan (Radius ${this.office.radius} m)<br>` +
+                        `<span style="font-family:monospace;font-size:11px;">Koordinat: ${this.formatCoord(this.office.lat, this.office.lng)}</span>`
+                    );
                 bounds.push([this.office.lat, this.office.lng]);
             }
 
@@ -291,6 +551,7 @@ window.courierRouteMonitor = function (cfg) {
                             `<div style="font-size:12px;min-width:190px;">` +
                             `<div style="font-weight:800;color:#0f172a;">${this.esc(c.name)} (#${idx + 1})</div>` +
                             `<div style="font-weight:700;color:${c.color};margin-top:2px;">${this.esc(st.outlet_name)}</div>` +
+                            `<div style="font-family:monospace;font-size:11px;color:#334155;margin-top:2px;">${this.formatCoord(st.lat, st.lng)}</div>` +
                             `<div style="color:#475569;margin-top:4px;">Check-In: <b>${this.esc(st.checkin_time)}</b><br>Check-Out: <b>${this.esc(st.checkout_time)}</b><br>Jarak: <b>${st.distance_km} km</b> (${this.esc(st.travel_label)})</div>` +
                             `</div>`
                         );
@@ -346,6 +607,16 @@ window.courierRouteMonitor = function (cfg) {
                 }
             });
 
+            if (fitBounds && bounds.length <= 1 && this.mode === 'pickup' && this.outlets.length > 0) {
+                this.outlets.forEach((o) => {
+                    if (!o.lat || !o.lng) return;
+                    const isCorp = o.type === 'corporate';
+                    if ((isCorp && this.showCorporate) || (!isCorp && this.showGerai)) {
+                        bounds.push([o.lat, o.lng]);
+                    }
+                });
+            }
+
             if (fitBounds && bounds.length >= 2) {
                 this.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
             } else if (fitBounds && bounds.length === 1) {
@@ -386,9 +657,11 @@ window.courierRouteMonitor = function (cfg) {
                 const json = await res.json();
                 if (json.ok && json.data) {
                     this.office = json.data.office;
+                    this.outlets = json.data.outlets || [];
                     this.couriers = json.data.couriers || [];
                     this.summary = json.data.summary || {};
                     this.lastUpdated = json.data.updated_at || '-';
+                    this.renderOutletLayers();
                     this.renderMapLayers(false);
                 }
             } catch (_) {

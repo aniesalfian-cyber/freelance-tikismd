@@ -56,11 +56,16 @@ class CourierMonitoringService
         $exitBuffer = $this->geo->exitBufferMeters();
 
         if ($couriers->isEmpty()) {
+            $branchOutlets = $this->formatBranchOutlets($mode, collect());
+            $geraiCount = count(array_filter($branchOutlets, fn (array $o) => $o['type'] === Outlet::TYPE_GERAI));
+            $corporateCount = count(array_filter($branchOutlets, fn (array $o) => $o['type'] === Outlet::TYPE_CORPORATE));
+
             return [
                 'mode' => $mode,
                 'date' => $dateKey,
                 'is_today' => $isToday,
                 'office' => $this->formatOffice($office),
+                'outlets' => $branchOutlets,
                 'couriers' => [],
                 'all_courier_options' => $allOptions,
                 'summary' => [
@@ -69,6 +74,8 @@ class CourierMonitoringService
                     'departed_couriers' => 0,
                     'total_visits' => 0,
                     'total_distance_km' => 0,
+                    'gerai_count' => $geraiCount,
+                    'corporate_count' => $corporateCount,
                 ],
                 'updated_at' => now()->format('H:i:s'),
             ];
@@ -197,11 +204,28 @@ class CourierMonitoringService
             ];
         }
 
+        $visitedOutletIds = $eventsByUser->flatten(1)
+            ->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKIN)
+            ->pluck('outlet_id')
+            ->concat(
+                $tasksByUser->flatten(1)
+                    ->filter(fn (TaskAssignment $t) => $t->started_at !== null && $t->outlet_id !== null)
+                    ->pluck('outlet_id')
+            )
+            ->filter()
+            ->unique()
+            ->flip();
+
+        $branchOutlets = $this->formatBranchOutlets($mode, $visitedOutletIds);
+        $geraiCount = count(array_filter($branchOutlets, fn (array $o) => $o['type'] === Outlet::TYPE_GERAI));
+        $corporateCount = count(array_filter($branchOutlets, fn (array $o) => $o['type'] === Outlet::TYPE_CORPORATE));
+
         return [
             'mode' => $mode,
             'date' => $dateKey,
             'is_today' => $isToday,
             'office' => $this->formatOffice($office),
+            'outlets' => $branchOutlets,
             'couriers' => $rows,
             'all_courier_options' => $allOptions,
             'summary' => [
@@ -210,6 +234,8 @@ class CourierMonitoringService
                 'departed_couriers' => $departedCount,
                 'total_visits' => $totalVisits,
                 'total_distance_km' => round($totalDistanceKm, 2),
+                'gerai_count' => $geraiCount,
+                'corporate_count' => $corporateCount,
             ],
             'updated_at' => now()->format('H:i:s'),
         ];
@@ -875,6 +901,43 @@ class CourierMonitoringService
             'lng' => (float) $office->longitude,
             'radius' => (int) $office->radius_meters,
         ];
+    }
+
+    /**
+     * Format daftar gerai cabang dan corporate rekan aktif (beserta koordinat GPS) khusus mode Monitoring Pickup.
+     *
+     * @param  Collection<int, mixed>  $visitedOutletIds
+     * @return array<int, array<string, mixed>>
+     */
+    protected function formatBranchOutlets(string $mode, Collection $visitedOutletIds): array
+    {
+        if ($mode !== 'pickup') {
+            return [];
+        }
+
+        return Outlet::active()
+            ->branches()
+            ->whereNotNull('latitude')
+            ->whereNotNull('longitude')
+            ->orderBy('type')
+            ->orderBy('name')
+            ->get(['id', 'name', 'code', 'type', 'address', 'latitude', 'longitude', 'radius_meters', 'is_main_office'])
+            ->map(function (Outlet $o) use ($visitedOutletIds): array {
+                return [
+                    'id' => $o->id,
+                    'name' => $o->name,
+                    'code' => $o->code,
+                    'type' => $o->isCorporate() ? Outlet::TYPE_CORPORATE : Outlet::TYPE_GERAI,
+                    'type_label' => $o->typeLabel(),
+                    'address' => $o->address ?: '-',
+                    'lat' => (float) $o->latitude,
+                    'lng' => (float) $o->longitude,
+                    'radius' => (int) $o->radius_meters,
+                    'visited_today' => $visitedOutletIds->has($o->id),
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     public function formatDuration(int $minutes): string
