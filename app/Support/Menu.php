@@ -20,6 +20,8 @@ class Menu
                 ['label' => 'Gerai & Corporate', 'icon' => 'pin', 'route' => 'hrd.outlets.index', 'match' => 'hrd.outlets.*', 'dock' => false, 'group' => 'Data Master'],
                 ['label' => 'Karyawan', 'icon' => 'badge', 'route' => 'hrd.freelancers.index', 'match' => 'hrd.freelancers.*', 'dock' => false, 'group' => 'Data Master'],
                 ['label' => 'Template Tugas', 'icon' => 'repeat', 'route' => 'hrd.templates.index', 'match' => 'hrd.templates.*', 'dock' => false, 'group' => 'Operasional'],
+                ['label' => 'Monitoring Pickup', 'icon' => 'map', 'route' => 'hrd.monitoring.pickup', 'match' => 'hrd.monitoring.pickup*', 'dock' => false, 'group' => 'Operasional'],
+                ['label' => 'Monitoring Delivery', 'icon' => 'navigation', 'route' => 'hrd.monitoring.delivery', 'match' => 'hrd.monitoring.delivery*', 'dock' => false, 'group' => 'Operasional'],
                 ['label' => 'Penugasan', 'icon' => 'clipboard', 'route' => 'hrd.tasks.index', 'match' => 'hrd.tasks.*', 'dock' => true, 'group' => 'Operasional'],
                 ['label' => 'Presensi', 'icon' => 'clock', 'route' => 'hrd.attendances.index', 'match' => 'hrd.attendances.*', 'dock' => false, 'group' => 'Operasional'],
                 ['label' => 'Penilaian KPI', 'icon' => 'star', 'route' => 'hrd.performance.index', 'match' => 'hrd.performance.*', 'dock' => false, 'group' => 'Operasional'],
@@ -30,6 +32,8 @@ class Menu
             ],
             User::ROLE_HRD => [
                 ['label' => 'Dashboard', 'icon' => 'home', 'route' => 'hrd.dashboard', 'match' => 'hrd.dashboard', 'dock' => true, 'group' => 'Utama'],
+                ['label' => 'Monitoring Pickup', 'icon' => 'map', 'route' => 'hrd.monitoring.pickup', 'match' => 'hrd.monitoring.pickup*', 'dock' => false, 'group' => 'Operasional'],
+                ['label' => 'Monitoring Delivery', 'icon' => 'navigation', 'route' => 'hrd.monitoring.delivery', 'match' => 'hrd.monitoring.delivery*', 'dock' => false, 'group' => 'Operasional'],
                 ['label' => 'Penugasan', 'icon' => 'clipboard', 'route' => 'hrd.tasks.index', 'match' => 'hrd.tasks.*', 'dock' => true, 'group' => 'Operasional'],
                 ['label' => 'Presensi', 'icon' => 'clock', 'route' => 'hrd.attendances.index', 'match' => 'hrd.attendances.*', 'dock' => true, 'group' => 'Operasional'],
                 ['label' => 'Karyawan', 'icon' => 'badge', 'route' => 'hrd.freelancers.index', 'match' => 'hrd.freelancers.*', 'dock' => true, 'group' => 'Data Master'],

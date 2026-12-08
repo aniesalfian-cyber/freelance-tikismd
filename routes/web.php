@@ -76,6 +76,18 @@ Route::middleware('auth')->group(function () {
         Route::get('/dashboard', [Hrd\DashboardController::class, 'index'])->name('dashboard');
         Route::get('/live-couriers', [Hrd\DashboardController::class, 'liveCouriers'])->name('live-couriers');
         Route::post('/tasks/quick-assign', [Hrd\TaskAssignmentController::class, 'quickAssign'])->name('tasks.quick-assign');
+
+        Route::get('/monitoring/pickup', [Hrd\MonitoringController::class, 'pickup'])->name('monitoring.pickup');
+        Route::get('/monitoring/delivery', [Hrd\MonitoringController::class, 'delivery'])->name('monitoring.delivery');
+        Route::get('/monitoring/{type}/data', [Hrd\MonitoringController::class, 'liveData'])
+            ->whereIn('type', ['pickup', 'delivery'])
+            ->name('monitoring.data');
+        Route::get('/monitoring/courier/{user}', [Hrd\MonitoringController::class, 'courierDetail'])
+            ->whereNumber('user')
+            ->name('monitoring.courier.show');
+        Route::get('/monitoring/courier/{user}/pdf', [Hrd\MonitoringController::class, 'courierPdf'])
+            ->whereNumber('user')
+            ->name('monitoring.courier.pdf');
     });
 
     // ---------------------------- Data master & operasional: baca (incl. Owner)

@@ -145,6 +145,11 @@ class User extends Authenticatable
         return $this->hasMany(DailyShiftReport::class);
     }
 
+    public function locationLogs(): HasMany
+    {
+        return $this->hasMany(CourierLocationLog::class);
+    }
+
     public function recordLiveLocation(float $lat, float $lng, ?float $accuracy = null): void
     {
         $this->forceFill([
@@ -170,6 +175,40 @@ class User extends Authenticatable
     public function scopeDivision($query, string $division)
     {
         return $query->where('specialization', $division);
+    }
+
+    public function scopePickupCouriers($query)
+    {
+        return $query->freelancers()->whereIn('specialization', [
+            self::DIVISION_R2_PICKUP_CORP,
+            self::DIVISION_R4_GERAI_CORP,
+        ]);
+    }
+
+    public function scopeDeliveryCouriers($query)
+    {
+        return $query->freelancers()->whereIn('specialization', [
+            self::DIVISION_R2_DELIVERY,
+            self::DIVISION_R4_DELIVERY,
+            self::DIVISION_R4_GERAI_CORP,
+        ]);
+    }
+
+    public function isPickupCourier(): bool
+    {
+        return $this->isFreelancer() && in_array($this->specialization, [
+            self::DIVISION_R2_PICKUP_CORP,
+            self::DIVISION_R4_GERAI_CORP,
+        ], true);
+    }
+
+    public function isDeliveryCourier(): bool
+    {
+        return $this->isFreelancer() && in_array($this->specialization, [
+            self::DIVISION_R2_DELIVERY,
+            self::DIVISION_R4_DELIVERY,
+            self::DIVISION_R4_GERAI_CORP,
+        ], true);
     }
 
     // ---- Helpers ----

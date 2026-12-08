@@ -265,6 +265,12 @@ class EndOfDayReportService
                 $user->recordLiveLocation($latitude, $longitude);
             }
 
+            $dayCheckins = GeofenceEvent::query()
+                ->where('user_id', $user->id)
+                ->whereDate('work_date', $dateStr)
+                ->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKIN)
+                ->get(['travel_distance_km', 'travel_duration_minutes']);
+
             $shiftReport = DailyShiftReport::updateOrCreate(
                 ['user_id' => $user->id, 'report_date' => $dateStr],
                 [
@@ -275,6 +281,9 @@ class EndOfDayReportService
                     'transfer_count' => $counts[TaskAssignment::RESOLUTION_TRANSFER],
                     'pickup_kosong_count' => $counts[TaskAssignment::RESOLUTION_PICKUP_KOSONG],
                     'discrepancy_count' => $discrepancies,
+                    'total_travel_distance_km' => round((float) $dayCheckins->sum('travel_distance_km'), 3),
+                    'total_travel_duration_minutes' => (int) $dayCheckins->sum('travel_duration_minutes'),
+                    'total_visits_count' => $dayCheckins->count(),
                     'is_late_submission' => $isLateSubmission,
                     'courier_notes' => $courierNotes ? trim(strip_tags($courierNotes)) : null,
                     'submitted_at' => $now,

@@ -17,6 +17,9 @@ class DailyShiftReport extends Model
         'transfer_count',
         'pickup_kosong_count',
         'discrepancy_count',
+        'total_travel_distance_km',
+        'total_travel_duration_minutes',
+        'total_visits_count',
         'is_late_submission',
         'courier_notes',
         'submitted_at',
@@ -33,6 +36,9 @@ class DailyShiftReport extends Model
             'is_late_submission' => 'boolean',
             'submitted_latitude' => 'float',
             'submitted_longitude' => 'float',
+            'total_travel_distance_km' => 'float',
+            'total_travel_duration_minutes' => 'integer',
+            'total_visits_count' => 'integer',
         ];
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AppNotification;
 use App\Models\TaskAssignment;
 use App\Services\AttendanceService;
+use App\Services\AutoGeofenceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -14,10 +15,10 @@ class LiveSyncController extends Controller
     /**
      * Endpoint sinkronisasi berkala:
      * 1. Jika karyawan berstatus masuk kerja hari ini di Portal Absensi HSM (tikismd.id) atau memiliki tugas aktif hari ini,
-     *    otomatis simpan titik koordinat GPS terkini ke server untuk dipantau Admin HRD.
+     *    otomatis simpan titik koordinat GPS terkini & jejak breadcrumb ke server untuk dipantau Admin HRD.
      * 2. Ambil daftar notifikasi terbaru & antrean push notifikasi tugas baru.
      */
-    public function heartbeat(Request $request, AttendanceService $attendance): JsonResponse
+    public function heartbeat(Request $request, AttendanceService $attendance, AutoGeofenceService $geofence): JsonResponse
     {
         $user = $request->user();
 
@@ -39,6 +40,7 @@ class LiveSyncController extends Controller
 
             if ($lat >= -90 && $lat <= 90 && $lng >= -180 && $lng <= 180 && ($lat != 0 || $lng != 0)) {
                 $user->recordLiveLocation($lat, $lng, $acc);
+                $geofence->recordLocationBreadcrumb($user, $lat, $lng, $acc, now(), 'heartbeat');
                 $locationSaved = true;
             }
         }

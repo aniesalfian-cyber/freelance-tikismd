@@ -21,6 +21,7 @@ class GeofenceEvent extends Model
         'client_event_uuid',
         'user_id',
         'outlet_id',
+        'origin_outlet_id',
         'task_assignment_id',
         'work_date',
         'event_type',
@@ -33,6 +34,8 @@ class GeofenceEvent extends Model
         'radius_meters_snapshot',
         'related_checkin_event_id',
         'dwell_seconds',
+        'travel_distance_km',
+        'travel_duration_minutes',
         'is_offline_queued',
     ];
 
@@ -48,6 +51,8 @@ class GeofenceEvent extends Model
             'distance_meters' => 'integer',
             'radius_meters_snapshot' => 'integer',
             'dwell_seconds' => 'integer',
+            'travel_distance_km' => 'float',
+            'travel_duration_minutes' => 'integer',
             'is_offline_queued' => 'boolean',
         ];
     }
@@ -60,6 +65,11 @@ class GeofenceEvent extends Model
     public function outlet(): BelongsTo
     {
         return $this->belongsTo(Outlet::class);
+    }
+
+    public function originOutlet(): BelongsTo
+    {
+        return $this->belongsTo(Outlet::class, 'origin_outlet_id');
     }
 
     public function taskAssignment(): BelongsTo

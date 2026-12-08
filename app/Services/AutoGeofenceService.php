@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CourierLocationLog;
 use App\Models\DailyShiftReport;
 use App\Models\GeofenceEvent;
 use App\Models\Outlet;
@@ -144,6 +145,8 @@ class AutoGeofenceService
             $eventType = (string) ($item['event_type'] ?? '');
             $isOffline = (bool) ($item['is_offline_queued'] ?? ($recordedAt->diffInSeconds(now()) > 45));
 
+            $this->recordLocationBreadcrumb($user, $lat, $lng, $acc, $recordedAt, $isOffline ? 'geofence_offline' : 'geofence');
+
             if ($eventType === GeofenceEvent::TYPE_OFFICE_CHECKOUT) {
                 $res = $this->recordOfficeCheckout($user, $uuid, $lat, $lng, $acc, $recordedAt, $isOffline);
             } elseif ($eventType === GeofenceEvent::TYPE_LOCATION_CHECKIN) {
@@ -231,6 +234,7 @@ class AutoGeofenceService
 
             $isOffline = (bool) ($ping['is_offline_queued'] ?? false);
             $user->recordLiveLocation($lat, $lng, $acc);
+            $this->recordLocationBreadcrumb($user, $lat, $lng, $acc, $recordedAt, $isOffline ? 'ping_offline' : 'ping');
 
             // 1. Cek Auto Check-Out Kantor Utama (tepat 1 kali per hari kerja).
             if ($office && $this->geo->isOutsideRadiusWithBuffer($lat, $lng, $office->latitude, $office->longitude, $office->radius_meters, $exitBuffer)) {
@@ -411,10 +415,13 @@ class AutoGeofenceService
             $primaryTask = $matchingTasks->firstWhere('status', TaskAssignment::STATUS_PENDING)
                 ?? $matchingTasks->first();
 
+            $travel = $this->computeTravelMetricsForArrival($user, $outlet, $recordedAt, $lat, $lng);
+
             $event = GeofenceEvent::create([
                 'client_event_uuid' => $uuid,
                 'user_id' => $user->id,
                 'outlet_id' => $outlet->id,
+                'origin_outlet_id' => $travel['origin_outlet_id'],
                 'task_assignment_id' => $primaryTask?->id,
                 'work_date' => $workDate,
                 'event_type' => GeofenceEvent::TYPE_LOCATION_CHECKIN,
@@ -426,6 +433,8 @@ class AutoGeofenceService
                 'distance_meters' => $distance,
                 'radius_meters_snapshot' => $outlet->radius_meters,
                 'dwell_seconds' => $dwellSeconds,
+                'travel_distance_km' => $travel['travel_distance_km'],
+                'travel_duration_minutes' => $travel['travel_duration_minutes'],
                 'is_offline_queued' => $isOffline,
             ]);
 
@@ -436,6 +445,8 @@ class AutoGeofenceService
                     'start_latitude' => $task->start_latitude ?? $lat,
                     'start_longitude' => $task->start_longitude ?? $lng,
                     'start_distance_meters' => $task->start_distance_meters ?? $distance,
+                    'travel_distance_km' => $task->travel_distance_km ?? $travel['travel_distance_km'],
+                    'travel_duration_minutes' => $task->travel_duration_minutes ?? $travel['travel_duration_minutes'],
                     'is_location_valid' => true,
                 ];
 
@@ -451,6 +462,8 @@ class AutoGeofenceService
 
                 $task->update($updates);
             }
+
+            $this->refreshDailyShiftTravelTotals($user->id, $workDate);
 
             ActivityLogger::log(
                 'geofence.location_checkin',
@@ -548,6 +561,185 @@ class AutoGeofenceService
 
             return ['saved' => true, 'event' => $event];
         });
+    }
+
+    public function recordLocationBreadcrumb(
+        User $user,
+        float $lat,
+        float $lng,
+        ?float $accuracy = null,
+        ?Carbon $recordedAt = null,
+        string $source = 'heartbeat'
+    ): ?CourierLocationLog {
+        if (! $user->isFreelancer() || ! $user->is_active) {
+            return null;
+        }
+
+        if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) {
+            return null;
+        }
+
+        if ($accuracy !== null) {
+            [$accOk, ] = $this->geo->validateHardwareAccuracy($accuracy);
+            if (! $accOk) {
+                return null;
+            }
+        }
+
+        $ts = ($recordedAt ? $recordedAt->copy() : now())->setTimezone(config('app.timezone'));
+        $workDate = $ts->toDateString();
+
+        $lastLog = CourierLocationLog::query()
+            ->where('user_id', $user->id)
+            ->whereDate('work_date', $workDate)
+            ->orderByDesc('recorded_at')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($lastLog) {
+            $movedMeters = $this->geo->calculateDistance($lastLog->latitude, $lastLog->longitude, $lat, $lng);
+            $elapsedSec = abs($lastLog->recorded_at->diffInSeconds($ts, false));
+
+            if ($movedMeters < 25 && $elapsedSec < 120) {
+                return null;
+            }
+        }
+
+        $office = Outlet::mainOffice();
+        $officeDist = $office
+            ? (int) round($this->geo->calculateDistance($lat, $lng, $office->latitude, $office->longitude))
+            : null;
+        $isOutside = $office !== null && $officeDist !== null && $officeDist > ($office->radius_meters + $this->geo->exitBufferMeters());
+
+        return CourierLocationLog::create([
+            'user_id' => $user->id,
+            'work_date' => $workDate,
+            'recorded_at' => $ts,
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'accuracy_meters' => $accuracy,
+            'distance_from_office_meters' => $officeDist,
+            'is_outside_office' => $isOutside,
+            'source' => $source,
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
+     * Hitung jarak (km) dan waktu tempuh (menit) dari titik keberangkatan sebelumnya menuju lokasi check-in.
+     *
+     * @return array{origin_outlet_id: int|null, travel_distance_km: float, travel_duration_minutes: int}
+     */
+    public function computeTravelMetricsForArrival(
+        User $user,
+        Outlet $destination,
+        Carbon $arrivedAt,
+        ?float $arrivalLat = null,
+        ?float $arrivalLng = null
+    ): array {
+        $workDate = $arrivedAt->toDateString();
+
+        $prevVisitEvent = GeofenceEvent::query()
+            ->with('outlet:id,name,latitude,longitude,is_main_office')
+            ->where('user_id', $user->id)
+            ->whereDate('work_date', $workDate)
+            ->where('outlet_id', '!=', $destination->id)
+            ->where('recorded_at', '<=', $arrivedAt)
+            ->whereIn('event_type', [GeofenceEvent::TYPE_LOCATION_CHECKOUT, GeofenceEvent::TYPE_LOCATION_CHECKIN])
+            ->orderByDesc('recorded_at')
+            ->orderByRaw("CASE WHEN event_type = ? THEN 0 ELSE 1 END ASC", [GeofenceEvent::TYPE_LOCATION_CHECKOUT])
+            ->orderByDesc('id')
+            ->first();
+
+        $originOutlet = null;
+        $departedAt = null;
+
+        if ($prevVisitEvent && $prevVisitEvent->outlet) {
+            $originOutlet = $prevVisitEvent->outlet;
+            $departedAt = $prevVisitEvent->recorded_at;
+        } else {
+            $originOutlet = Outlet::mainOffice();
+            $officeCheckout = GeofenceEvent::query()
+                ->where('user_id', $user->id)
+                ->whereDate('work_date', $workDate)
+                ->where('event_type', GeofenceEvent::TYPE_OFFICE_CHECKOUT)
+                ->where('recorded_at', '<=', $arrivedAt)
+                ->orderBy('recorded_at')
+                ->first();
+
+            if ($officeCheckout) {
+                $departedAt = $officeCheckout->recorded_at;
+            } else {
+                $att = app(HsmAttendanceBridgeService::class)->forUserOnDate($user, $workDate);
+                if ($att && $att->check_in_at && $att->check_in_at->lte($arrivedAt)) {
+                    $departedAt = $att->check_in_at;
+                }
+            }
+        }
+
+        $originLat = (float) ($originOutlet?->latitude ?? $arrivalLat ?? $destination->latitude);
+        $originLng = (float) ($originOutlet?->longitude ?? $arrivalLng ?? $destination->longitude);
+        $destLat = (float) $destination->latitude;
+        $destLng = (float) $destination->longitude;
+
+        $straightMeters = $this->geo->calculateDistance($originLat, $originLng, $destLat, $destLng);
+        $effectiveMeters = $straightMeters;
+
+        if ($departedAt && $departedAt->lte($arrivedAt)) {
+            $breadcrumbs = CourierLocationLog::query()
+                ->where('user_id', $user->id)
+                ->whereDate('work_date', $workDate)
+                ->whereBetween('recorded_at', [$departedAt, $arrivedAt])
+                ->orderBy('recorded_at')
+                ->get(['latitude', 'longitude']);
+
+            if ($breadcrumbs->count() >= 2) {
+                $pathMeters = 0.0;
+                $pLat = $originLat;
+                $pLng = $originLng;
+                foreach ($breadcrumbs as $pt) {
+                    $pathMeters += $this->geo->calculateDistance($pLat, $pLng, (float) $pt->latitude, (float) $pt->longitude);
+                    $pLat = (float) $pt->latitude;
+                    $pLng = (float) $pt->longitude;
+                }
+                $pathMeters += $this->geo->calculateDistance($pLat, $pLng, $destLat, $destLng);
+
+                // Lindungi terhadap lonjakan GPS ekstrem dibanding garis lurus Haversine.
+                if ($pathMeters >= $straightMeters && $pathMeters <= max(500.0, $straightMeters * 3.0)) {
+                    $effectiveMeters = $pathMeters;
+                }
+            }
+        }
+
+        $travelMinutes = ($departedAt && $arrivedAt->gte($departedAt))
+            ? max(0, (int) round($departedAt->diffInSeconds($arrivedAt, false) / 60))
+            : 0;
+
+        return [
+            'origin_outlet_id' => $originOutlet?->id,
+            'travel_distance_km' => round($effectiveMeters / 1000, 3),
+            'travel_duration_minutes' => $travelMinutes,
+        ];
+    }
+
+    public function refreshDailyShiftTravelTotals(int $userId, string $workDate): void
+    {
+        $report = DailyShiftReport::where('user_id', $userId)->whereDate('report_date', $workDate)->first();
+        if (! $report) {
+            return;
+        }
+
+        $checkins = GeofenceEvent::query()
+            ->where('user_id', $userId)
+            ->whereDate('work_date', $workDate)
+            ->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKIN)
+            ->get(['travel_distance_km', 'travel_duration_minutes']);
+
+        $report->update([
+            'total_travel_distance_km' => round((float) $checkins->sum('travel_distance_km'), 3),
+            'total_travel_duration_minutes' => (int) $checkins->sum('travel_duration_minutes'),
+            'total_visits_count' => $checkins->count(),
+        ]);
     }
 
     public function findOpenLocationCheckin(int $userId, int $outletId, string $workDate, bool $lock = false): ?GeofenceEvent
