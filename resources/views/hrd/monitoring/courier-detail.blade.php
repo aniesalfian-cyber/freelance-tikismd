@@ -140,7 +140,7 @@
             <div>
                 <h3 class="text-sm sm:text-base font-extrabold text-slate-900">Peta Rute Perjalanan Karyawan</h3>
                 <p class="text-xs text-slate-600">
-                    Menampilkan titik Kantor Utama (<b>K</b>) serta urutan kunjungan gerai/corporate bernomor <b>1, 2, 3, ...</b> pada periode terpilih.
+                    Menampilkan titik Kantor Utama (<b>K</b>), jalur rute yang mengikuti alur jalan raya, serta urutan kunjungan gerai/corporate bernomor <b>1, 2, 3, ...</b> pada periode terpilih.
                 </p>
             </div>
             <span class="badge badge-orange text-[10px]">{{ count($report['map_data']['stops']) }} Titik Kunjungan</span>

@@ -96,7 +96,7 @@
                         Peta Sebaran & Rute Perjalanan Kurir {{ $mode === 'pickup' ? 'Pickup' : 'Delivery' }}
                     </h2>
                     <p class="text-xs text-slate-600">
-                        Garis rute ditarik otomatis sejak kurir pertama kali keluar radius geofencing kantor hingga titik aktivitas terakhir. Klik marker kurir atau pilih kurir di sebelah kanan.
+                        Garis rute ditarik otomatis mengikuti alur jalan raya sejak kurir pertama kali keluar radius geofencing kantor hingga titik aktivitas terakhir. Klik marker kurir atau pilih kurir di sebelah kanan.
                     </p>
                 </div>
                 <div class="flex items-center gap-2">

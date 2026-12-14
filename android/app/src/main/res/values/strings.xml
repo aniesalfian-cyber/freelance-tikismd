@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">D&amp;P PT. HSM</string>
+    <string name="title_activity_main">D&amp;P PT. HSM</string>
+    <string name="package_name">id.tikismd.kurir</string>
+    <string name="custom_url_scheme">id.tikismd.kurir</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Pelacakan Lokasi Kurir HSM</string>
+    <string name="capacitor_background_geolocation_notification_icon">mipmap/ic_launcher</string>
+    <string name="capacitor_background_geolocation_notification_color">#EA580C</string>
+</resources>

@@ -1,0 +1,18 @@
+{
+  "appId": "id.tikismd.kurir",
+  "appName": "D&P PT. HSM",
+  "webDir": "capacitor-www",
+  "server": {
+    "url": "https://kurir.tikismd.id",
+    "androidScheme": "https",
+    "errorPath": "offline-error.html",
+    "allowNavigation": [
+      "kurir.tikismd.id"
+    ]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

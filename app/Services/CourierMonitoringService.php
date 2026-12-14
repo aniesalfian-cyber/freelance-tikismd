@@ -32,7 +32,10 @@ class CourierMonitoringService
     public function __construct(
         protected GeofencingService $geo,
         protected HsmAttendanceBridgeService $attendanceBridge,
-    ) {}
+        protected ?RoadRoutingService $roadRouter = null,
+    ) {
+        $this->roadRouter ??= app(RoadRoutingService::class);
+    }
 
     /**
      * Susun data live map, rute polyline, dan statistik operasional untuk halaman Monitoring Pickup / Delivery.
@@ -802,7 +805,7 @@ class CourierMonitoringService
             ];
         }
 
-        return $deduped;
+        return $this->roadRouter->snapWaypointsToRoads($deduped);
     }
 
     /**

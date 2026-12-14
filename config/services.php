@@ -42,4 +42,10 @@ return [
         'storage_path' => rtrim((string) env('HSM_ATTENDANCE_STORAGE_PATH', '/home/u432375434/domains/tikismd.id/storage/private'), '/'),
     ],
 
+    'osrm' => [
+        'enabled' => (bool) env('OSRM_ROUTING_ENABLED', true),
+        'base_url' => rtrim((string) env('OSRM_BASE_URL', 'https://router.project-osrm.org'), '/'),
+        'timeout_seconds' => (int) env('OSRM_TIMEOUT_SECONDS', 4),
+    ],
+
 ];

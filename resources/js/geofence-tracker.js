@@ -1,7 +1,25 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+
+const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
+
 const DB_NAME = 'hsm_geofence_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const QUEUE_STORE = 'queue';
 const STATE_STORE = 'state';
+const PINGS_STORE = 'pings';
+
+function isNativeAndroidPlatform() {
+    try {
+        return Boolean(
+            typeof window !== 'undefined' &&
+            Capacitor?.isNativePlatform?.() &&
+            Capacitor.getPlatform?.() === 'android'
+        );
+    } catch (_) {
+        return false;
+    }
+}
 
 function openGeoDb() {
     return new Promise((resolve, reject) => {
@@ -17,6 +35,9 @@ function openGeoDb() {
             }
             if (!db.objectStoreNames.contains(STATE_STORE)) {
                 db.createObjectStore(STATE_STORE, { keyPath: 'key' });
+            }
+            if (!db.objectStoreNames.contains(PINGS_STORE)) {
+                db.createObjectStore(PINGS_STORE, { keyPath: 'id', autoIncrement: true });
             }
         };
         req.onsuccess = () => resolve(req.result);
@@ -102,12 +123,18 @@ export function createGeofenceTracker() {
         config: null,
         visitState: null,
         watchId: null,
+        nativeWatcherId: null,
         dwellIntervalId: null,
         wakeLockSentinel: null,
         lastValidFix: null,
+        lastBreadcrumbFix: null,
+        lastPingFlushTs: 0,
         syncing: false,
         state: {
             permission: 'prompt',
+            trackingMode: isNativeAndroidPlatform() ? 'capacitor-bg' : 'web-pwa',
+            nativeWatcherActive: false,
+            mockGpsDetected: false,
             gpsActive: false,
             accuracy: null,
             accuracyRejected: false,
@@ -165,6 +192,17 @@ export function createGeofenceTracker() {
                 this.flushQueue();
             });
 
+            if (isNativeAndroidPlatform()) {
+                try {
+                    CapApp.addListener('appStateChange', ({ isActive }) => {
+                        if (isActive) {
+                            this.fetchConfig().then(() => this.syncNativeWatcherSession());
+                            this.flushQueue();
+                        }
+                    });
+                } catch (_) {}
+            }
+
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.addEventListener('message', (ev) => {
                     if (ev.data && ev.data.type === 'HSM_FLUSH_GEOFENCE_QUEUE') {
@@ -220,6 +258,7 @@ export function createGeofenceTracker() {
                     }
                     this.state.timeline = json.config.timeline || [];
                     await idbPut(STATE_STORE, { key: 'config', data: json.config });
+                    await this.syncNativeWatcherSession();
                     this.broadcast();
                 }
             } catch (_) {}
@@ -262,7 +301,86 @@ export function createGeofenceTracker() {
             }
         },
 
+        async syncNativeWatcherSession() {
+            if (!isNativeAndroidPlatform()) return;
+            const shouldRun = !this.config || Boolean(this.config.is_working_session);
+            if (shouldRun && this.nativeWatcherId === null) {
+                await this.startNativeBackgroundWatcher();
+            } else if (!shouldRun && this.nativeWatcherId !== null) {
+                await this.stopNativeBackgroundWatcher();
+            }
+        },
+
+        async startNativeBackgroundWatcher() {
+            if (!isNativeAndroidPlatform() || this.nativeWatcherId !== null) return;
+            try {
+                this.nativeWatcherId = await BackgroundGeolocation.addWatcher(
+                    {
+                        backgroundTitle: 'D&P PT. HSM - Pelacakan Lokasi Aktif',
+                        backgroundMessage: 'Mencatat rute jalan dan kunjungan gerai otomatis. Jangan tutup paksa aplikasi saat jam kerja.',
+                        requestPermissions: true,
+                        stale: false,
+                        distanceFilter: 15,
+                    },
+                    (location, error) => {
+                        if (error) {
+                            if (error.code === 'NOT_AUTHORIZED') {
+                                this.state.permission = 'denied';
+                                this.state.gpsActive = false;
+                                this.state.nativeWatcherActive = false;
+                                this.broadcast();
+                            }
+                            return;
+                        }
+                        if (!location) return;
+                        if (location.simulated) {
+                            this.state.mockGpsDetected = true;
+                            this.broadcast();
+                            return;
+                        }
+                        this.state.mockGpsDetected = false;
+                        this.state.nativeWatcherActive = true;
+                        this.handlePosition({
+                            coords: {
+                                latitude: location.latitude,
+                                longitude: location.longitude,
+                                accuracy: location.accuracy ?? 15,
+                            },
+                            timestamp: location.time || Date.now(),
+                        });
+                    }
+                );
+                this.state.nativeWatcherActive = true;
+                this.broadcast();
+            } catch (_) {
+                this.state.nativeWatcherActive = false;
+                this.broadcast();
+            }
+        },
+
+        async stopNativeBackgroundWatcher() {
+            if (!isNativeAndroidPlatform() || this.nativeWatcherId === null) return;
+            const id = this.nativeWatcherId;
+            this.nativeWatcherId = null;
+            this.state.nativeWatcherActive = false;
+            try {
+                await BackgroundGeolocation.removeWatcher({ id });
+            } catch (_) {}
+            this.broadcast();
+        },
+
+        async openNativeLocationSettings() {
+            if (!isNativeAndroidPlatform()) return;
+            try {
+                await BackgroundGeolocation.openSettings();
+            } catch (_) {}
+        },
+
         startGeolocationWatch() {
+            if (isNativeAndroidPlatform()) {
+                this.syncNativeWatcherSession();
+                return;
+            }
             if (!('geolocation' in navigator)) {
                 this.state.permission = 'unsupported';
                 this.broadcast();
@@ -285,6 +403,10 @@ export function createGeofenceTracker() {
         },
 
         triggerImmediateFix() {
+            if (isNativeAndroidPlatform()) {
+                this.syncNativeWatcherSession();
+                return;
+            }
             if (!('geolocation' in navigator)) return;
             navigator.geolocation.getCurrentPosition(
                 (pos) => this.handlePosition(pos),
@@ -343,6 +465,8 @@ export function createGeofenceTracker() {
                 this.broadcast();
                 return;
             }
+
+            await this.maybeQueueBreadcrumbPing(lat, lng, acc, fixTs);
 
             if (this.visitState.work_date !== todayLocalKey()) {
                 await this.restoreLocalState();
@@ -484,6 +608,32 @@ export function createGeofenceTracker() {
             }
         },
 
+        async maybeQueueBreadcrumbPing(lat, lng, acc, fixTs) {
+            const last = this.lastBreadcrumbFix;
+            const elapsedMs = last ? fixTs - last.ts : Infinity;
+            const movedMeters = last ? haversineMeters(last.lat, last.lng, lat, lng) : Infinity;
+
+            // Simpan titik jalan secara adaptif setiap ~18 detik atau saat berpindah >= 45m agar rute mengikuti tikungan jalan.
+            if (elapsedMs < 18000 && movedMeters < 45) {
+                return;
+            }
+
+            this.lastBreadcrumbFix = { lat, lng, ts: fixTs };
+            await idbPut(PINGS_STORE, {
+                latitude: lat,
+                longitude: lng,
+                accuracy: Math.round(acc),
+                recorded_at: new Date(fixTs).toISOString(),
+                is_offline_queued: !navigator.onLine,
+            });
+            await this.refreshPendingCount();
+
+            if (navigator.onLine && !this.syncing && (isNativeAndroidPlatform() || fixTs - this.lastPingFlushTs >= 20000)) {
+                this.lastPingFlushTs = fixTs;
+                await this.flushQueue();
+            }
+        },
+
         async enqueueEvent(ev) {
             const payload = {
                 ...ev,
@@ -503,21 +653,41 @@ export function createGeofenceTracker() {
         },
 
         async refreshPendingCount() {
-            const all = await idbGetAll(QUEUE_STORE);
-            this.state.pendingQueueCount = all.length;
+            const [events, pings] = await Promise.all([
+                idbGetAll(QUEUE_STORE),
+                idbGetAll(PINGS_STORE),
+            ]);
+            this.state.pendingQueueCount = events.length + pings.length;
             this.broadcast();
         },
 
         async flushQueue() {
             if (this.syncing || !navigator.onLine) return;
-            const items = await idbGetAll(QUEUE_STORE);
-            if (items.length === 0) return;
+            const [items, allPings] = await Promise.all([
+                idbGetAll(QUEUE_STORE),
+                idbGetAll(PINGS_STORE),
+            ]);
+            const pingsChunk = allPings.slice(0, 200);
+            if (items.length === 0 && pingsChunk.length === 0) return;
 
             this.syncing = true;
             this.state.syncing = true;
             this.broadcast();
 
+            let hasMorePings = allPings.length > pingsChunk.length;
+
             try {
+                const payload = { events: items };
+                if (pingsChunk.length > 0) {
+                    payload.pings = pingsChunk.map((p) => ({
+                        latitude: p.latitude,
+                        longitude: p.longitude,
+                        accuracy: p.accuracy,
+                        recorded_at: p.recorded_at,
+                        is_offline_queued: Boolean(p.is_offline_queued),
+                    }));
+                }
+
                 const res = await fetch('/pwa/geofence/sync', {
                     method: 'POST',
                     headers: {
@@ -526,7 +696,7 @@ export function createGeofenceTracker() {
                         'X-CSRF-TOKEN': this.csrfToken(),
                     },
                     credentials: 'same-origin',
-                    body: JSON.stringify({ events: items }),
+                    body: JSON.stringify(payload),
                 });
 
                 if (res.ok) {
@@ -539,13 +709,22 @@ export function createGeofenceTracker() {
                             this.state.timeline = data.sync.timeline;
                         }
                     }
+                    if (pingsChunk.length > 0) {
+                        await idbDeleteMany(PINGS_STORE, pingsChunk.map((p) => p.id).filter((id) => id !== undefined));
+                    }
+                } else {
+                    hasMorePings = false;
                 }
             } catch (_) {
                 // Tetap tersimpan aman di IndexedDB dan akan dikirim ulang otomatis saat sinyal kembali.
+                hasMorePings = false;
             } finally {
                 this.syncing = false;
                 this.state.syncing = false;
                 await this.refreshPendingCount();
+                if (hasMorePings && navigator.onLine) {
+                    this.flushQueue();
+                }
             }
         },
     };

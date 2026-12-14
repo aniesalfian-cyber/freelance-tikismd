@@ -97,11 +97,17 @@
             <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200/90">
                 <div class="text-slate-500 font-semibold">Mode Operasi</div>
                 <div class="font-bold text-slate-900 mt-0.5"
-                     x-text="geoState.wakeLockActive ? 'Otomatis (Layar Terjaga)' : 'Otomatis Pasif'">
+                     x-text="geoState.trackingMode === 'capacitor-bg' ? (geoState.nativeWatcherActive ? 'Android Background Service' : 'Android App (Menunggu Sesi)') : (geoState.wakeLockActive ? 'Browser (Layar Terjaga)' : 'Browser Pasif')">
                     Otomatis Pasif
                 </div>
             </div>
         </div>
+
+        <template x-if="geoState.mockGpsDetected">
+            <div class="p-3 rounded-xl bg-red-50 border border-red-300 text-red-950 text-xs font-bold">
+                Aplikasi Fake GPS terdeteksi aktif pada perangkat. Matikan lokasi palsu agar pencatatan GPS kembali berjalan.
+            </div>
+        </template>
 
         <template x-if="geoState.activeDwellLabel">
             <div class="px-3 py-2 rounded-xl bg-orange-50 border border-orange-300 text-orange-950 text-xs font-bold flex items-center gap-2">
@@ -113,11 +119,19 @@
         <template x-if="geoState.permission === 'denied'">
             <div class="p-3 rounded-xl bg-red-50 border border-red-300 text-red-950 text-xs space-y-2">
                 <div class="font-bold">Akses Lokasi GPS Belum Diizinkan</div>
-                <p>Aktifkan izin lokasi presisi tinggi pada pengaturan browser HP Anda agar kunjungan gerai tercatat otomatis tanpa klik manual.</p>
-                <button type="button" @click="window.HsmGeofenceTracker && window.HsmGeofenceTracker.triggerImmediateFix()"
-                        class="btn btn-primary btn-sm min-h-11 w-full">
-                    Coba Aktifkan Ulang GPS
-                </button>
+                <p>Aktifkan izin lokasi presisi tinggi (<span class="font-semibold">Izinkan sepanjang waktu</span> pada aplikasi Android atau pengaturan browser HP Anda) agar kunjungan gerai dan rute tercatat otomatis.</p>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" @click="window.HsmGeofenceTracker && window.HsmGeofenceTracker.triggerImmediateFix()"
+                            class="btn btn-primary btn-sm min-h-11 flex-1">
+                        Coba Aktifkan Ulang GPS
+                    </button>
+                    <template x-if="geoState.trackingMode === 'capacitor-bg'">
+                        <button type="button" @click="window.HsmGeofenceTracker && window.HsmGeofenceTracker.openNativeLocationSettings()"
+                                class="btn btn-ghost btn-sm min-h-11 flex-1">
+                            Buka Pengaturan Izin
+                        </button>
+                    </template>
+                </div>
             </div>
         </template>
     </div>

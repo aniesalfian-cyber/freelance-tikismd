@@ -36,13 +36,17 @@
 <body x-data="{
     sidebarCollapsed: localStorage.getItem('hsm_side') === '1',
     online: navigator.onLine,
-    isStandalone: window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true,
+    isNativeApp: Boolean(window.Capacitor?.isNativePlatform?.()),
+    isStandalone: Boolean(window.Capacitor?.isNativePlatform?.()) || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true,
     isWorking: @js($isCourierWorking),
     gpsActive: false,
     lastGpsTime: @js($currentUser->last_location_at?->format('H:i:s') ?? ''),
     currentCoords: null,
     geoState: {
         permission: 'prompt',
+        trackingMode: window.Capacitor?.isNativePlatform?.() ? 'capacitor-bg' : 'web-pwa',
+        nativeWatcherActive: false,
+        mockGpsDetected: false,
         gpsActive: false,
         accuracy: null,
         accuracyRejected: false,
@@ -169,8 +173,18 @@
                     <span class="hidden md:inline">Panduan PDF</span>
                 </a>
 
-                <!-- Tombol Install PWA jika belum terinstall -->
-                <template x-if="!isStandalone">
+                <!-- Tombol Unduh APK Android & Install PWA jika belum berjalan di mode terpasang -->
+                <template x-if="!isNativeApp">
+                    <a href="/downloads/dp-hsm-kurir.apk" download
+                       class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-extrabold shadow-xs transition"
+                       style="color:#ffffff"
+                       title="Unduh Aplikasi Android (.apk) untuk pelacakan latar belakang penuh">
+                        <x-icon name="download" class="w-3.5 h-3.5" />
+                        <span class="hidden sm:inline">APK Android</span>
+                    </a>
+                </template>
+
+                <template x-if="!isStandalone && !isNativeApp">
                     <button type="button" @click="installPwa()"
                             class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-300 text-xs font-extrabold shadow-xs transition"
                             title="Pasang Aplikasi PWA di Perangkat Anda">
