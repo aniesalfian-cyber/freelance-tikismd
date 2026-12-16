@@ -1,7 +1,7 @@
 @extends('layouts.app', ['title' => $title, 'subtitle' => $subtitle])
 
 @section('content')
-<div class="space-y-4"
+<div class="space-y-4 rise"
      x-data="courierRouteMonitor({
          mode: @js($mode),
          initialData: @js($data),
@@ -10,11 +10,10 @@
          dataUrl: @js(route('hrd.monitoring.data', ['type' => $mode]))
      })"
      x-init="init()"
-     @fullscreenchange.document="syncFullscreenState()"
-     @keydown.escape.window="if (isFullscreen && !document.fullscreenElement) exitFullscreen()">
+     @keydown.escape.window="if (isFullscreen) toggleFullscreen()">
 
     <!-- KPI Ringkasan Operasional -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 rise">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="glass p-4">
             <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Kurir {{ $mode === 'pickup' ? 'Pickup' : 'Delivery' }} Aktif
@@ -83,28 +82,21 @@
                     <x-icon name="repeat" class="w-4 h-4" />
                     <span x-text="loading ? 'Memuat...' : ('Update ' + lastUpdated)"></span>
                 </button>
-                <button type="button" @click="toggleFullscreen()"
-                        class="btn min-h-11 px-3.5 text-xs font-bold gap-1.5"
-                        :class="isFullscreen ? 'btn-primary' : 'btn-ghost'"
-                        title="Tampilkan Peta Layar Penuh">
-                    <x-icon name="maximize" class="w-4 h-4" x-show="!isFullscreen" />
-                    <x-icon name="minimize" class="w-4 h-4" x-show="isFullscreen" x-cloak />
-                    <span x-text="isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen'"></span>
-                </button>
             </div>
         </form>
     </div>
 
     <!-- Peta Interaktif Full-Width + Legenda Warna & Daftar Kurir -->
-    <div x-ref="fullscreenStage"
-         :class="isFullscreen ? 'fixed inset-0 z-[9999] w-screen h-screen bg-slate-100 p-2.5 sm:p-4 flex flex-col gap-3 overflow-hidden' : ''">
-        <div class="glass p-3 sm:p-4 space-y-3" :class="isFullscreen ? 'flex-1 flex flex-col min-h-0' : ''">
+    <div x-ref="fullscreenRoot"
+         @keydown.escape.window="if (isFullscreen && !document.fullscreenElement) exitCssFullscreen()"
+         :class="isFullscreen ? 'fixed inset-0 z-[9999] bg-slate-100 p-3 sm:p-5 flex flex-col gap-3 overflow-hidden' : ''">
+        <div class="glass p-4 space-y-3" :class="isFullscreen ? 'flex-1 flex flex-col min-h-0' : ''">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="min-w-0">
+                <div>
                     <h2 class="text-sm sm:text-base font-extrabold text-slate-900">
                         Peta Sebaran & Rute Perjalanan Kurir {{ $mode === 'pickup' ? 'Pickup' : 'Delivery' }}
                     </h2>
-                    <p class="text-xs text-slate-600" x-show="!isFullscreen">
+                    <p class="text-xs text-slate-600">
                         Garis rute ditarik otomatis mengikuti alur jalan raya sejak kurir pertama kali keluar radius geofencing kantor hingga titik aktivitas terakhir. Klik marker kurir atau pilih kurir di sebelah kanan.
                     </p>
                 </div>
@@ -116,11 +108,22 @@
                         </button>
                     </template>
                     <button type="button" @click="toggleFullscreen()"
-                            class="btn btn-sm min-h-11 px-3.5 text-xs font-extrabold gap-1.5"
-                            :class="isFullscreen ? 'btn-primary' : 'btn-ghost border border-slate-300'">
-                        <x-icon name="maximize" class="w-4 h-4" x-show="!isFullscreen" />
-                        <x-icon name="minimize" class="w-4 h-4" x-show="isFullscreen" x-cloak />
-                        <span x-text="isFullscreen ? 'Keluar Fullscreen' : 'Fullscreen'"></span>
+                            :aria-pressed="isFullscreen"
+                            style="color:#ffffff;"
+                            class="btn min-h-11 px-4 rounded-xl inline-flex items-center gap-2 text-xs font-extrabold shadow-sm cursor-pointer"
+                            :class="isFullscreen ? 'btn-danger' : 'btn-primary'">
+                        <template x-if="!isFullscreen">
+                            <span class="inline-flex items-center gap-1.5" style="color:#ffffff;">
+                                <x-icon name="maximize" class="w-4 h-4" aria-hidden="true" />
+                                <span>Layar Penuh</span>
+                            </span>
+                        </template>
+                        <template x-if="isFullscreen">
+                            <span class="inline-flex items-center gap-1.5" style="color:#ffffff;">
+                                <x-icon name="minimize" class="w-4 h-4" aria-hidden="true" />
+                                <span>Keluar Fullscreen (Esc)</span>
+                            </span>
+                        </template>
                     </button>
                 </div>
             </div>
@@ -149,38 +152,37 @@
                 </div>
             @endif
 
-            <div class="grid grid-cols-1 lg:grid-cols-4 gap-3.5" :class="isFullscreen ? 'flex-1 min-h-0' : ''">
-                <!-- Area Peta Utama (3/4 Lebar Desktop atau Penuh Saat Sidebar Disembunyikan) -->
-                <div class="relative rounded-2xl overflow-hidden border border-slate-300 shadow-inner"
-                     :class="[
-                         isFullscreen ? 'h-full min-h-[360px]' : 'h-[440px] sm:h-[520px]',
-                         isFullscreen && !showLegendInFullscreen ? 'lg:col-span-4' : 'lg:col-span-3'
-                     ]">
+            <div class="grid grid-cols-1 lg:grid-cols-4 gap-3.5" :class="isFullscreen ? 'flex-1 min-h-0 lg:grid-rows-[minmax(0,1fr)]' : ''">
+                <!-- Area Peta Utama (3/4 Lebar Desktop) -->
+                <div class="lg:col-span-3 relative rounded-2xl overflow-hidden border border-slate-300 shadow-inner"
+                     :class="isFullscreen ? 'h-full min-h-[420px]' : 'h-[440px] sm:h-[520px]'">
                     <div id="monitoring-route-map" class="w-full h-full"></div>
 
-                    <!-- Tombol Mengambang Langsung di Sudut Kanan Atas Peta -->
-                    <div class="absolute top-3 right-3 z-[450] flex items-center gap-2">
-                        <button type="button"
-                                x-show="isFullscreen"
-                                x-cloak
-                                @click="toggleLegendInFullscreen()"
-                                class="min-h-11 px-3 rounded-xl bg-white/95 hover:bg-white text-slate-900 border border-slate-300 shadow-lg text-xs font-extrabold inline-flex items-center gap-1.5 backdrop-blur-xs cursor-pointer">
-                            <span x-text="showLegendInFullscreen ? 'Sembunyikan Daftar' : 'Tampilkan Daftar (' + couriers.length + ')'"></span>
-                        </button>
-                        <button type="button"
-                                @click="toggleFullscreen()"
-                                class="min-h-11 px-3.5 rounded-xl bg-slate-900/90 hover:bg-slate-900 text-white border border-white/25 shadow-lg text-xs font-extrabold inline-flex items-center gap-1.5 backdrop-blur-xs cursor-pointer"
-                                :aria-label="isFullscreen ? 'Keluar Fullscreen' : 'Perbesar Peta Layar Penuh'">
-                            <x-icon name="maximize" class="w-4 h-4" x-show="!isFullscreen" />
-                            <x-icon name="minimize" class="w-4 h-4" x-show="isFullscreen" x-cloak />
-                            <span x-text="isFullscreen ? 'Keluar' : 'Fullscreen'"></span>
-                        </button>
-                    </div>
+                    <!-- Tombol Floating Fullscreen Terlihat Jelas di Sudut Kanan Atas Peta -->
+                    <button type="button"
+                            @click="toggleFullscreen()"
+                            :aria-label="isFullscreen ? 'Keluar dari mode layar penuh peta' : 'Tampilkan peta layar penuh'"
+                            :title="isFullscreen ? 'Keluar Fullscreen' : 'Tampilkan Peta Layar Penuh'"
+                            style="z-index: 450; color: #ffffff;"
+                            class="absolute top-3 right-3 min-h-11 px-4 py-2 rounded-xl inline-flex items-center gap-2 text-xs font-extrabold border-2 border-white shadow-lg transition cursor-pointer"
+                            :class="isFullscreen ? 'btn-danger' : 'btn-primary'">
+                        <template x-if="!isFullscreen">
+                            <span class="inline-flex items-center gap-1.5" style="color:#ffffff;">
+                                <x-icon name="maximize" class="w-4 h-4" aria-hidden="true" />
+                                <span>Fullscreen</span>
+                            </span>
+                        </template>
+                        <template x-if="isFullscreen">
+                            <span class="inline-flex items-center gap-1.5" style="color:#ffffff;">
+                                <x-icon name="minimize" class="w-4 h-4" aria-hidden="true" />
+                                <span>Keluar Fullscreen</span>
+                            </span>
+                        </template>
+                    </button>
                 </div>
 
                 <!-- Panel Legenda Warna & Daftar Identifikasi Kurir -->
                 <div class="glass p-3 border border-slate-200 flex flex-col justify-between overflow-hidden"
-                     x-show="!isFullscreen || showLegendInFullscreen"
                      :class="isFullscreen ? 'h-full' : 'max-h-[520px]'">
                     <div class="pb-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
                         <span class="text-xs font-extrabold text-slate-900">
@@ -358,7 +360,6 @@ window.courierRouteMonitor = function (cfg) {
         lastUpdated: cfg.initialData.updated_at || '-',
         loading: false,
         isFullscreen: false,
-        showLegendInFullscreen: true,
         highlightedCourierId: null,
         showGerai: true,
         showCorporate: true,
@@ -402,6 +403,14 @@ window.courierRouteMonitor = function (cfg) {
                 this.initMap();
                 this.renderOutletLayers();
                 this.renderMapLayers(true);
+            });
+            document.addEventListener('fullscreenchange', () => {
+                const active = document.fullscreenElement === this.$refs.fullscreenRoot;
+                if (this.isFullscreen !== active) {
+                    this.isFullscreen = active;
+                    document.body.style.overflow = active ? 'hidden' : '';
+                    this.invalidateMapSoon();
+                }
             });
             if (this.isToday) {
                 this.pollTimer = window.setInterval(() => this.refreshLive(), 15000);
@@ -722,59 +731,43 @@ window.courierRouteMonitor = function (cfg) {
             }
         },
 
-        async toggleFullscreen() {
-            const nextState = !this.isFullscreen;
-            const stage = this.$refs.fullscreenStage;
-
-            if (nextState) {
-                this.isFullscreen = true;
-                document.body.style.overflow = 'hidden';
-                if (stage && stage.requestFullscreen && !document.fullscreenElement) {
-                    try {
-                        await stage.requestFullscreen();
-                    } catch (_) {
-                        // Fallback CSS fixed fullscreen tetap aktif bila browser memblokir Fullscreen API.
-                    }
+        invalidateMapSoon() {
+            [50, 180, 420].forEach((ms) => setTimeout(() => {
+                if (this.map) {
+                    this.map.invalidateSize();
                 }
-            } else {
-                await this.exitFullscreen();
-            }
-
-            this.refreshMapSize();
+            }, ms));
         },
 
-        async exitFullscreen() {
+        exitCssFullscreen() {
             this.isFullscreen = false;
             document.body.style.overflow = '';
+            this.invalidateMapSoon();
+        },
+
+        async toggleFullscreen() {
+            const root = this.$refs.fullscreenRoot;
+            if (!this.isFullscreen) {
+                this.isFullscreen = true;
+                document.body.style.overflow = 'hidden';
+                if (root && root.requestFullscreen) {
+                    try {
+                        await root.requestFullscreen();
+                    } catch (_) {
+                        // Browser/WebView memblokir Fullscreen API: gunakan mode fixed inset-0 fallback.
+                    }
+                }
+                this.invalidateMapSoon();
+                return;
+            }
+
             if (document.fullscreenElement && document.exitFullscreen) {
                 try {
                     await document.exitFullscreen();
                 } catch (_) {
                 }
             }
-            this.refreshMapSize();
-        },
-
-        syncFullscreenState() {
-            const active = Boolean(document.fullscreenElement);
-            if (!active && this.isFullscreen) {
-                this.isFullscreen = false;
-                document.body.style.overflow = '';
-                this.refreshMapSize();
-            }
-        },
-
-        toggleLegendInFullscreen() {
-            this.showLegendInFullscreen = !this.showLegendInFullscreen;
-            this.refreshMapSize();
-        },
-
-        refreshMapSize() {
-            [60, 220, 450].forEach((ms) => setTimeout(() => {
-                if (this.map) {
-                    this.map.invalidateSize({ animate: false });
-                }
-            }, ms));
+            this.exitCssFullscreen();
         },
     };
 };

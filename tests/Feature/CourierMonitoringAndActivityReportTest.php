@@ -51,8 +51,16 @@ class CourierMonitoringAndActivityReportTest extends TestCase
         );
 
         // Role Admin HRD & SuperAdmin diizinkan
-        $this->actingAs($hrd)->get('/hrd/monitoring/pickup')->assertOk()->assertSee('Monitoring Live Map Pickup');
-        $this->actingAs($hrd)->get('/hrd/monitoring/delivery')->assertOk()->assertSee('Monitoring Live Map Delivery');
+        $this->actingAs($hrd)->get('/hrd/monitoring/pickup')
+            ->assertOk()
+            ->assertSee('Monitoring Live Map Pickup')
+            ->assertSee('Layar Penuh')
+            ->assertSee('Fullscreen');
+        $this->actingAs($hrd)->get('/hrd/monitoring/delivery')
+            ->assertOk()
+            ->assertSee('Monitoring Live Map Delivery')
+            ->assertSee('Layar Penuh')
+            ->assertSee('Fullscreen');
         $this->actingAs($superadmin)->get('/hrd/monitoring/pickup')->assertOk();
 
         // Owner dan Kurir tidak diizinkan mengakses halaman monitoring & tidak punya menu tersebut
