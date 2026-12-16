@@ -258,7 +258,7 @@ class TaskAssignmentController extends Controller
             ->with('import_duplicates', $duplicates);
     }
 
-    public function show(Request $request, TaskAssignment $task)
+    public function show(Request $request, TaskAssignment $task, \App\Services\CourierMonitoringService $monitoring)
     {
         $task->load([
             'user',
@@ -267,8 +267,12 @@ class TaskAssignmentController extends Controller
             'template:id,title',
             'transferredTo:id,name,specialization',
             'transferredFrom.user:id,name',
-            'geofenceEvents' => fn ($q) => $q->with('outlet:id,name')->orderBy('recorded_at'),
+            'geofenceEvents' => fn ($q) => $q->with(['outlet:id,name', 'originOutlet:id,name'])->orderBy('recorded_at'),
         ]);
+
+        $dayReport = ($task->user && $task->assigned_date)
+            ? $monitoring->buildCourierActivityReport($task->user, $task->assigned_date, $task->assigned_date)
+            : null;
 
         $prev = url()->previous();
         $hostPrefix = $request->getSchemeAndHttpHost();
@@ -288,6 +292,7 @@ class TaskAssignmentController extends Controller
 
         return view('hrd.tasks.show', [
             'task' => $task,
+            'dayReport' => $dayReport,
             'backUrl' => $backUrl,
         ]);
     }

@@ -33,8 +33,10 @@ class CourierMonitoringService
         protected GeofencingService $geo,
         protected HsmAttendanceBridgeService $attendanceBridge,
         protected ?RoadRoutingService $roadRouter = null,
+        protected ?DeliveryStravaService $deliveryStrava = null,
     ) {
         $this->roadRouter ??= app(RoadRoutingService::class);
+        $this->deliveryStrava ??= app(DeliveryStravaService::class);
     }
 
     /**
@@ -149,11 +151,37 @@ class CourierMonitoringService
                 $departedCount++;
             }
 
-            // Bangun daftar kunjungan kronologis & hitung jarak/waktu tempuh per kunjungan.
-            $dayStops = $this->buildDayStops($office, $att, $departedAt, $userEvents, $userLogs, $userTasks);
-            $courierKm = round((float) collect($dayStops)->sum('distance_km'), 2);
-            $courierTravelMinutes = (int) collect($dayStops)->sum('travel_minutes');
-            $visitCount = collect($dayStops)->where('has_checkin', true)->count();
+            $officePrepMinutes = ($hasCheckedIn && $departedAt && $departedAt->gte($att->check_in_at))
+                ? (int) round($att->check_in_at->diffInSeconds($departedAt) / 60)
+                : null;
+
+            $strava = null;
+            if ($mode === 'delivery') {
+                $strava = $this->deliveryStrava->analyzeDay($courier, $dateKey, $office, $departedAt, $userEvents, $userLogs, $isToday);
+                $dayStops = ($strava['has_trip'] && ! empty($strava['splits']))
+                    ? $strava['splits']
+                    : $this->buildDayStops($office, $att, $departedAt, $userEvents, $userLogs, $userTasks);
+                $courierKm = $strava['has_trip']
+                    ? (float) $strava['total_distance_km']
+                    : round((float) collect($dayStops)->sum('distance_km'), 2);
+                $courierTravelMinutes = $strava['has_trip']
+                    ? (int) $strava['moving_minutes']
+                    : (int) collect($dayStops)->sum('travel_minutes');
+                $visitCount = $strava['has_trip']
+                    ? (int) $strava['stop_count']
+                    : collect($dayStops)->where('has_checkin', true)->count();
+            } else {
+                // Bangun daftar kunjungan kronologis & hitung jarak/waktu tempuh per kunjungan.
+                $dayStops = $this->buildDayStops($office, $att, $departedAt, $userEvents, $userLogs, $userTasks);
+                $courierKm = round((float) collect($dayStops)->sum('distance_km'), 2);
+                $courierTravelMinutes = (int) collect($dayStops)->sum('travel_minutes');
+                $visitCount = collect($dayStops)->where('has_checkin', true)->count();
+            }
+
+            $courierStoppedMinutes = $strava ? (int) $strava['stopped_minutes'] : (int) collect($dayStops)->sum('dwell_minutes');
+            $courierAvgSpeed = $strava
+                ? (float) $strava['avg_speed_kmh']
+                : ($courierTravelMinutes > 0 ? round($courierKm / ($courierTravelMinutes / 60), 1) : 0.0);
 
             $totalVisits += $visitCount;
             $totalDistanceKm += $courierKm;
@@ -187,10 +215,12 @@ class CourierMonitoringService
                 'color' => $color,
                 'is_active_on_date' => $isActiveOnDate,
                 'has_checked_in' => $hasCheckedIn,
-                'check_in_time' => $hasCheckedIn ? $att->check_in_at->format('H:i') : null,
-                'check_out_time' => ($hasCheckedIn && $att->check_out_at) ? $att->check_out_at->format('H:i') : null,
+                'check_in_time' => $hasCheckedIn ? $att->check_in_at->format('H:i:s') : null,
+                'check_out_time' => ($hasCheckedIn && $att->check_out_at) ? $att->check_out_at->format('H:i:s') : null,
                 'has_departed_office' => $departedAt !== null,
                 'departed_at' => $departedAt?->format('H:i:s'),
+                'office_prep_minutes' => $officePrepMinutes,
+                'office_prep_formatted' => $officePrepMinutes !== null ? $this->formatDuration($officePrepMinutes) : null,
                 'status_label' => $statusLabel,
                 'is_at_outlet' => $isAtOutletNow,
                 'last_update_label' => $lastUpdateLabel,
@@ -203,7 +233,11 @@ class CourierMonitoringService
                 'distance_km' => $courierKm,
                 'travel_minutes' => $courierTravelMinutes,
                 'travel_formatted' => $this->formatDuration($courierTravelMinutes),
-                'detail_url' => route('hrd.monitoring.courier.show', ['user' => $courier->id, 'date' => $dateKey]),
+                'stopped_minutes' => $courierStoppedMinutes,
+                'stopped_formatted' => $this->formatDuration($courierStoppedMinutes),
+                'avg_speed_kmh' => $courierAvgSpeed,
+                'strava' => $strava,
+                'detail_url' => route('hrd.monitoring.courier.show', ['user' => $courier->id, 'date' => $dateKey, 'mode' => $mode]),
             ];
         }
 
@@ -323,6 +357,9 @@ class CourierMonitoringService
         $dailySummaries = [];
         $seq = 1;
 
+        $courierMode = $courier->isPickupCourier() ? 'pickup' : 'delivery';
+        $stravaDays = [];
+
         foreach ($activeDates as $dKey) {
             /** @var Attendance|null $att */
             $att = $attendances->get($dKey);
@@ -333,8 +370,20 @@ class CourierMonitoringService
             /** @var Collection<int, TaskAssignment> $dTasks */
             $dTasks = $tasksByDate->get($dKey, collect());
 
+            $isDateToday = Carbon::parse($dKey)->isToday();
             $departedAt = $this->resolveDepartureTimestamp($office, $att, $dEvents, $dLogs, $dTasks, $exitBuffer);
-            $dayStops = $this->buildDayStops($office, $att, $departedAt, $dEvents, $dLogs, $dTasks);
+            $strava = $courierMode === 'delivery'
+                ? $this->deliveryStrava->analyzeDay($courier, $dKey, $office, $departedAt, $dEvents, $dLogs, $isDateToday)
+                : null;
+
+            if ($strava && $strava['has_trip']) {
+                $stravaDays[] = $strava;
+                $dayStops = ! empty($strava['splits'])
+                    ? $strava['splits']
+                    : $this->buildDayStops($office, $att, $departedAt, $dEvents, $dLogs, $dTasks);
+            } else {
+                $dayStops = $this->buildDayStops($office, $att, $departedAt, $dEvents, $dLogs, $dTasks);
+            }
 
             if ($departedAt !== null) {
                 $dayPoly = $this->buildPolylinePoints(
@@ -344,16 +393,16 @@ class CourierMonitoringService
                     $dLogs,
                     $dTasks,
                     $courier,
-                    Carbon::parse($dKey)->isToday()
+                    $isDateToday
                 );
                 foreach ($dayPoly as $pt) {
                     $polyline[] = $pt;
                 }
             }
 
-            $dayDistance = 0.0;
-            $dayTravelMins = 0;
-            $dayDwellMins = 0;
+            $dayDistance = $strava && $strava['has_trip'] ? (float) $strava['total_distance_km'] : 0.0;
+            $dayTravelMins = $strava && $strava['has_trip'] ? (int) $strava['moving_minutes'] : 0;
+            $dayDwellMins = $strava && $strava['has_trip'] ? (int) $strava['stopped_minutes'] : 0;
 
             foreach ($dayStops as $stop) {
                 $stop['seq'] = $seq;
@@ -361,7 +410,7 @@ class CourierMonitoringService
                 $stop['date'] = $dKey;
                 $activities[] = $stop;
 
-                if ($stop['lat'] && $stop['lng'] && ($stop['has_checkin'] || $stop['is_legacy_visit'])) {
+                if ($stop['lat'] && $stop['lng'] && ($stop['has_checkin'] || ($stop['is_legacy_visit'] ?? false) || ($stop['is_strava_stop'] ?? false))) {
                     $mapStops[] = [
                         'seq' => $seq,
                         'date' => $dKey,
@@ -378,31 +427,44 @@ class CourierMonitoringService
                     ];
                 }
 
-                $dayDistance += (float) $stop['distance_km'];
-                $dayTravelMins += (int) $stop['travel_minutes'];
-                $dayDwellMins += (int) $stop['dwell_minutes'];
+                if (! ($strava && $strava['has_trip'])) {
+                    $dayDistance += (float) $stop['distance_km'];
+                    $dayTravelMins += (int) $stop['travel_minutes'];
+                    $dayDwellMins += (int) $stop['dwell_minutes'];
+                }
                 $seq++;
             }
+
+            $prepMinutes = ($att?->check_in_at && $departedAt && $departedAt->gte($att->check_in_at))
+                ? (int) round($att->check_in_at->diffInSeconds($departedAt) / 60)
+                : null;
+            $dayAvgSpeed = $dayTravelMins > 0 ? round($dayDistance / ($dayTravelMins / 60), 1) : 0.0;
 
             $dailySummaries[] = [
                 'date' => $dKey,
                 'date_label' => Carbon::parse($dKey)->translatedFormat('d F Y'),
-                'check_in' => $att?->check_in_at?->format('H:i') ?? '-',
+                'check_in' => $att?->check_in_at?->format('H:i:s') ?? '-',
                 'office_checkout' => $departedAt?->format('H:i:s') ?? '-',
-                'check_out' => $att?->check_out_at?->format('H:i') ?? '-',
+                'office_prep_minutes' => $prepMinutes,
+                'office_prep_formatted' => $prepMinutes !== null ? $this->formatDuration($prepMinutes) : '-',
+                'check_out' => $att?->check_out_at?->format('H:i:s') ?? '-',
                 'visits' => collect($dayStops)->where('has_checkin', true)->count(),
                 'tasks' => $dTasks->count(),
                 'distance_km' => round($dayDistance, 2),
                 'travel_minutes' => $dayTravelMins,
                 'travel_formatted' => $this->formatDuration($dayTravelMins),
                 'dwell_minutes' => $dayDwellMins,
+                'dwell_formatted' => $this->formatDuration($dayDwellMins),
+                'avg_speed_kmh' => $dayAvgSpeed,
                 'shift_submitted_at' => $shiftReports->get($dKey)?->submitted_at?->format('H:i') ?? null,
             ];
         }
 
-        $totalDistanceKm = round((float) collect($activities)->sum('distance_km'), 2);
-        $totalTravelMinutes = (int) collect($activities)->sum('travel_minutes');
-        $totalDwellMinutes = (int) collect($activities)->sum('dwell_minutes');
+        $totalDistanceKm = round((float) collect($dailySummaries)->sum('distance_km'), 2);
+        $totalTravelMinutes = (int) collect($dailySummaries)->sum('travel_minutes');
+        $totalDwellMinutes = (int) collect($dailySummaries)->sum('dwell_minutes');
+        $overallAvgSpeed = $totalTravelMinutes > 0 ? round($totalDistanceKm / ($totalTravelMinutes / 60), 1) : 0.0;
+        $maxSpeedKmh = ! empty($stravaDays) ? round((float) collect($stravaDays)->max('max_speed_kmh'), 1) : $overallAvgSpeed;
         $allTasks = $tasksByDate->flatten(1);
 
         $periodLabel = $fromKey === $toKey
@@ -429,6 +491,8 @@ class CourierMonitoringService
                 'total_travel_formatted' => $this->formatDuration($totalTravelMinutes),
                 'total_dwell_minutes' => $totalDwellMinutes,
                 'total_dwell_formatted' => $this->formatDuration($totalDwellMinutes),
+                'avg_speed_kmh' => $overallAvgSpeed,
+                'max_speed_kmh' => $maxSpeedKmh,
                 'total_visits' => collect($activities)->where('has_checkin', true)->count(),
                 'total_activities' => count($activities),
                 'total_tasks' => $allTasks->count(),
@@ -523,6 +587,7 @@ class CourierMonitoringService
 
         $prevOrigin = $office;
         $prevDepartTime = $departedAt ?? $att?->check_in_at;
+        $cumulativeKm = 0.0;
 
         // 1. Proses seluruh kunjungan Auto Check-In (kronologis).
         foreach ($checkins as $inEv) {
@@ -540,11 +605,17 @@ class CourierMonitoringService
                 $usedTaskIds[] = $linkedTask->id;
             }
 
-            // Gunakan metrik tersimpan jika ada; bila data historis lama masih NULL, hitung otomatis secara dinamis.
+            // Gunakan metrik tersimpan jika valid; bila NULL atau 0 menit pada perjalanan >= 150m, hitung ulang akurat.
             $origin = $inEv->originOutlet ?? $prevOrigin;
-            if ($inEv->travel_distance_km !== null && $inEv->travel_duration_minutes !== null) {
-                $distanceKm = (float) $inEv->travel_distance_km;
-                $travelMins = (int) $inEv->travel_duration_minutes;
+            $storedDistanceKm = $inEv->travel_distance_km !== null ? (float) $inEv->travel_distance_km : null;
+            $storedTravelMins = $inEv->travel_duration_minutes !== null ? (int) $inEv->travel_duration_minutes : null;
+            $needsRecalc = $storedDistanceKm === null
+                || $storedTravelMins === null
+                || ($storedTravelMins === 0 && $storedDistanceKm >= 0.15 && ($origin?->id !== $outlet->id));
+
+            if (! $needsRecalc) {
+                $distanceKm = $storedDistanceKm;
+                $travelMins = $storedTravelMins;
             } else {
                 [$distanceKm, $travelMins] = $this->calculateLegMetrics(
                     $origin,
@@ -554,6 +625,11 @@ class CourierMonitoringService
                     $logs
                 );
             }
+
+            $cumulativeKm = round($cumulativeKm + $distanceKm, 2);
+            $legAvgSpeed = $travelMins > 0 && $distanceKm >= 0.05
+                ? min(110.0, round($distanceKm / ($travelMins / 60), 1))
+                : 0.0;
 
             $dwellSec = $outEv?->dwell_seconds ?? $inEv->dwell_seconds;
             if ($dwellSec === null && $outEv) {
@@ -584,8 +660,10 @@ class CourierMonitoringService
                 'dwell_minutes' => $dwellMins,
                 'dwell_label' => $dwellSec !== null ? $this->formatDuration($dwellMins) : '-',
                 'distance_km' => round($distanceKm, 2),
+                'cumulative_distance_km' => $cumulativeKm,
                 'travel_minutes' => $travelMins,
                 'travel_label' => $this->formatDuration($travelMins),
+                'avg_speed_kmh' => $legAvgSpeed,
                 'status_label' => $statusLabel,
                 'status_badge' => $linkedTask?->statusBadge() ?? ($outEv ? 'badge-success' : 'badge-orange'),
                 'sort_key' => $inEv->recorded_at->format('Y-m-d H:i:s').'-0',
@@ -675,12 +753,13 @@ class CourierMonitoringService
 
         $straightMeters = $this->geo->calculateDistance($originLat, $originLng, $destLat, $destLng);
         $effectiveMeters = $straightMeters;
+        $usedBreadcrumbs = false;
 
         if ($departedAt && $departedAt->lte($arrivedAt)) {
             $segmentLogs = $logs->filter(
                 fn (CourierLocationLog $l) => $l->recorded_at->gte($departedAt) && $l->recorded_at->lte($arrivedAt)
             );
-            if ($segmentLogs->count() >= 2) {
+            if ($segmentLogs->count() >= 4) {
                 $pathMeters = 0.0;
                 $pLat = $originLat;
                 $pLng = $originLng;
@@ -692,13 +771,29 @@ class CourierMonitoringService
                 $pathMeters += $this->geo->calculateDistance($pLat, $pLng, $destLat, $destLng);
                 if ($pathMeters >= $straightMeters && $pathMeters <= max(500.0, $straightMeters * 3.0)) {
                     $effectiveMeters = $pathMeters;
+                    $usedBreadcrumbs = true;
                 }
             }
         }
 
-        $travelMins = ($departedAt && $arrivedAt->gte($departedAt))
-            ? max(0, (int) round($departedAt->diffInSeconds($arrivedAt, false) / 60))
+        $roadMetrics = $this->roadRouter->getSegmentRouteMetrics($originLat, $originLng, $destLat, $destLng);
+        if (! $usedBreadcrumbs && $roadMetrics && ($roadMetrics['distance_m'] ?? 0) >= ($straightMeters * 0.9)) {
+            $effectiveMeters = (float) $roadMetrics['distance_m'];
+        }
+
+        $diffSeconds = ($departedAt && $arrivedAt->gte($departedAt))
+            ? (int) $departedAt->diffInSeconds($arrivedAt, false)
             : 0;
+
+        $travelMins = max(0, (int) round($diffSeconds / 60));
+
+        if ($diffSeconds < 60 && $effectiveMeters >= 150 && ($origin?->id !== $destination->id)) {
+            if ($roadMetrics && ($roadMetrics['duration_minutes'] ?? 0) > 0) {
+                $travelMins = (int) $roadMetrics['duration_minutes'];
+            } else {
+                $travelMins = max(1, (int) round(($effectiveMeters / 1000) / 25 * 60));
+            }
+        }
 
         return [round($effectiveMeters / 1000, 3), $travelMins];
     }

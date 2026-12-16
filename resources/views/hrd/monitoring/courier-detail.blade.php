@@ -106,32 +106,76 @@
             </div>
         </div>
 
-        <!-- Ringkasan Total Jarak Tempuh, Waktu Tempuh, & Kunjungan -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        @php($isDeliveryMode = ($p['mode'] ?? 'pickup') === 'delivery')
+
+        <!-- Ringkasan Total Jarak Tempuh, Waktu Tempuh, Kecepatan & Kunjungan -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div class="text-[10px] font-bold uppercase text-slate-500">Total Jarak Tempuh</div>
                 <div class="text-xl font-extrabold text-orange-700 mt-0.5">{{ number_format($s['total_distance_km'], 2) }} km</div>
-                <div class="text-[11px] text-slate-600">Akumulasi antar titik lokasi</div>
+                <div class="text-[11px] text-slate-600">Mengikuti rute jalan raya</div>
             </div>
 
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div class="text-[10px] font-bold uppercase text-slate-500">Total Waktu Tempuh</div>
+                <div class="text-[10px] font-bold uppercase text-slate-500">{{ $isDeliveryMode ? 'Waktu Bergerak' : 'Total Waktu Tempuh' }}</div>
                 <div class="text-xl font-extrabold text-blue-700 mt-0.5">{{ $s['total_travel_formatted'] }}</div>
-                <div class="text-[11px] text-slate-600">Total durasi di lokasi: {{ $s['total_dwell_formatted'] }}</div>
+                <div class="text-[11px] text-slate-600">Waktu berhenti: {{ $s['total_dwell_formatted'] }}</div>
             </div>
 
             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div class="text-[10px] font-bold uppercase text-slate-500">Total Kunjungan Gerai</div>
+                <div class="text-[10px] font-bold uppercase text-slate-500">Rata-Rata Kecepatan</div>
+                <div class="text-xl font-extrabold text-slate-900 mt-0.5">{{ number_format($s['avg_speed_kmh'] ?? 0, 1) }} km/j</div>
+                <div class="text-[11px] text-slate-600">
+                    {{ $isDeliveryMode && ($s['max_speed_kmh'] ?? 0) > 0 ? 'Puncak '.number_format($s['max_speed_kmh'], 1).' km/j' : 'Selama bergerak aktif' }}
+                </div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] font-bold uppercase text-slate-500">{{ $isDeliveryMode ? 'Total Penghentian' : 'Total Kunjungan Gerai' }}</div>
                 <div class="text-xl font-extrabold text-emerald-700 mt-0.5">{{ $s['total_visits'] }} titik</div>
                 <div class="text-[11px] text-slate-600">Dari {{ $s['total_activities'] }} log aktivitas</div>
             </div>
 
-            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 col-span-2 sm:col-span-1">
                 <div class="text-[10px] font-bold uppercase text-slate-500">Tugas Diselesaikan</div>
                 <div class="text-xl font-extrabold text-slate-900 mt-0.5">{{ $s['completed_tasks'] }} / {{ $s['total_tasks'] }}</div>
-                <div class="text-[11px] text-slate-600">Tugas rutin & dinamis</div>
+                <div class="text-[11px] text-slate-600">Tugas rutin &amp; dinamis</div>
             </div>
         </div>
+
+        @if(!empty($report['daily_summaries']))
+            <div class="overflow-x-auto pt-1">
+                <div class="text-[11px] font-bold uppercase text-slate-500 mb-1.5">Fase Keberangkatan Kantor Pusat &amp; Rekap Harian</div>
+                <table class="tbl w-full text-xs">
+                    <thead>
+                        <tr>
+                            <th>Tanggal</th>
+                            <th class="text-center">Absensi Hadir</th>
+                            <th class="text-center">Checkout Kantor Pusat</th>
+                            <th class="text-center">Persiapan Kantor</th>
+                            <th class="text-center">{{ $isDeliveryMode ? 'Penghentian' : 'Kunjungan' }}</th>
+                            <th class="text-right">Jarak Rute</th>
+                            <th class="text-right">Waktu Tempuh</th>
+                            <th class="text-right">Kecepatan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($report['daily_summaries'] as $ds)
+                            <tr>
+                                <td class="font-semibold text-slate-800">{{ $ds['date_label'] }}</td>
+                                <td class="text-center font-mono">{{ $ds['check_in'] }}</td>
+                                <td class="text-center font-mono font-semibold text-orange-700">{{ $ds['office_checkout'] }}</td>
+                                <td class="text-center font-mono text-slate-600">{{ $ds['office_prep_formatted'] ?? '-' }}</td>
+                                <td class="text-center font-bold">{{ $ds['visits'] }}</td>
+                                <td class="text-right font-mono font-bold">{{ number_format($ds['distance_km'], 2) }} km</td>
+                                <td class="text-right font-mono font-bold text-blue-800">{{ $ds['travel_formatted'] }}</td>
+                                <td class="text-right font-mono">{{ number_format($ds['avg_speed_kmh'] ?? 0, 1) }} km/j</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
     </div>
 
     <!-- 2. Peta Rute Karyawan (Marker Berurutan 1, 2, 3...) -->
@@ -190,8 +234,18 @@
                             <td class="text-center font-mono font-semibold text-emerald-800">{{ $act['checkin_time'] }}</td>
                             <td class="text-center font-mono text-slate-700">{{ $act['checkout_time'] }}</td>
                             <td class="text-center font-mono">{{ $act['dwell_label'] }}</td>
-                            <td class="text-right font-mono font-bold text-slate-900">{{ number_format($act['distance_km'], 2) }} km</td>
-                            <td class="text-right font-mono font-bold text-blue-800">{{ $act['travel_label'] }}</td>
+                            <td class="text-right font-mono font-bold text-slate-900">
+                                <div>{{ number_format($act['distance_km'], 2) }} km</div>
+                                @if(isset($act['cumulative_distance_km']))
+                                    <div class="text-[10px] font-normal text-slate-500">Total {{ number_format($act['cumulative_distance_km'], 2) }} km</div>
+                                @endif
+                            </td>
+                            <td class="text-right font-mono font-bold text-blue-800">
+                                <div>{{ $act['travel_label'] }}</div>
+                                @if(!empty($act['avg_speed_kmh']) && $act['avg_speed_kmh'] > 0)
+                                    <div class="text-[10px] font-normal text-slate-500">{{ number_format($act['avg_speed_kmh'], 1) }} km/j</div>
+                                @endif
+                            </td>
                             <td>
                                 <span class="badge {{ $act['status_badge'] }} text-[10px]">{{ $act['status_label'] }}</span>
                             </td>

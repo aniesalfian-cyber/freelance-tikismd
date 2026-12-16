@@ -3,6 +3,15 @@
 @section('content')
 @php
     $resolvedBackUrl = $backUrl ?? route('hrd.tasks.index');
+    $isPickup = $task->isPickupTask();
+    $daySummary = $dayReport['daily_summaries'][0] ?? null;
+    $stravaSummary = $dayReport['summary'] ?? null;
+    $matchedStop = collect($dayReport['activities'] ?? [])->first(fn ($a) => ($a['task_id'] ?? null) === $task->id)
+        ?? collect($dayReport['activities'] ?? [])->first(fn ($a) => ($a['outlet_id'] ?? null) === $task->outlet_id);
+    $firstCheckinEv = $task->geofenceEvents?->firstWhere('event_type', \App\Models\GeofenceEvent::TYPE_LOCATION_CHECKIN);
+    $displayOrigin = $matchedStop['origin_name'] ?? $firstCheckinEv?->originOutlet?->name ?? 'Kantor Utama';
+    $displayDistKm = $matchedStop['distance_km'] ?? $task->travel_distance_km;
+    $displayTravelMins = $matchedStop['travel_minutes'] ?? $task->travel_duration_minutes;
 @endphp
 
 <!-- Top Navigation Bar (Preserves Previous Filter / Search State) -->
@@ -88,16 +97,28 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
                 <div class="space-y-1.5">
-                    <div class="font-bold text-orange-700 uppercase">Log Geofence Otomatis</div>
-                    <div>Auto Check-In: <b class="text-white">{{ $task->auto_checkin_at?->format('d/m/Y H:i:s') ?? ($task->started_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
-                    <div>Auto Check-Out: <b class="text-white">{{ $task->auto_checkout_at?->format('d/m/Y H:i:s') ?? '-' }}</b></div>
-                    <div>Durasi Kunjungan (Dwell): <b class="text-white">{{ $task->auto_dwell_seconds ? max(1, (int) ceil($task->auto_dwell_seconds / 60)).' menit ('.$task->auto_dwell_seconds.' detik)' : '-' }}</b></div>
-                    <div>Jarak ke Titik: <b class="text-white">{{ $task->start_distance_meters !== null ? $task->start_distance_meters.' meter' : '-' }}</b></div>
+                    <div class="font-bold text-orange-700 uppercase">Log Geofence &amp; Perjalanan</div>
+                    @if($daySummary)
+                        <div>Absensi Hadir / Keluar Kantor: <b class="text-slate-900">{{ $daySummary['check_in'] }} &rarr; {{ $daySummary['office_checkout'] }}</b> ({{ $daySummary['office_prep_formatted'] ?? '-' }})</div>
+                    @endif
+                    <div>Berangkat Dari: <b class="text-slate-900">{{ $displayOrigin }}</b></div>
+                    <div>Jarak &amp; Waktu Tempuh:
+                        <b class="text-slate-900">
+                            {{ $displayDistKm !== null ? number_format((float) $displayDistKm, 2).' km' : '-' }}
+                            @if($displayTravelMins !== null)
+                                ({{ $displayTravelMins }} mnt)
+                            @endif
+                        </b>
+                    </div>
+                    <div>Auto Check-In: <b class="text-slate-900">{{ $task->auto_checkin_at?->format('d/m/Y H:i:s') ?? ($task->started_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
+                    <div>Auto Check-Out: <b class="text-slate-900">{{ $task->auto_checkout_at?->format('d/m/Y H:i:s') ?? '-' }}</b></div>
+                    <div>Durasi Kunjungan (Dwell): <b class="text-slate-900">{{ $task->auto_dwell_seconds ? max(1, (int) ceil($task->auto_dwell_seconds / 60)).' menit ('.$task->auto_dwell_seconds.' detik)' : '-' }}</b></div>
+                    <div>Jarak ke Titik: <b class="text-slate-900">{{ $task->start_distance_meters !== null ? $task->start_distance_meters.' meter' : '-' }}</b></div>
                 </div>
-                <div class="space-y-1.5 sm:border-l sm:border-white/10 sm:pl-6">
+                <div class="space-y-1.5 sm:border-l sm:border-slate-200 sm:pl-6">
                     <div class="font-bold text-emerald-700 uppercase">Rekonsiliasi Laporan Akhir Hari</div>
-                    <div>Status Dilaporkan: <b class="text-white">{{ $task->resolutionLabel() ?? 'Belum dilaporkan' }}</b></div>
-                    <div>Waktu Lapor: <b class="text-white">{{ $task->reported_at?->format('d/m/Y H:i:s') ?? ($task->completed_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
+                    <div>Status Dilaporkan: <b class="text-slate-900">{{ $task->resolutionLabel() ?? 'Belum dilaporkan' }}</b></div>
+                    <div>Waktu Lapor: <b class="text-slate-900">{{ $task->reported_at?->format('d/m/Y H:i:s') ?? ($task->completed_at?->format('d/m/Y H:i:s') ?? '-') }}</b></div>
                     @if($task->failure_reason)
                         <div>Alasan Gagal: <b class="text-red-700">{{ $task->failure_reason }}</b></div>
                     @endif
@@ -110,9 +131,63 @@
                 </div>
             </div>
 
+            @if(!$isPickup && $stravaSummary && !empty($dayReport['activities']))
+                <div class="border-t border-slate-200 pt-4 space-y-3 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-extrabold text-slate-900">Telemetri Rute &amp; Penghentian Pengantaran ({{ count($dayReport['activities']) }} Stop)</div>
+                        <a href="{{ route('hrd.monitoring.courier.show', ['user' => $task->user_id, 'date' => $task->assigned_date?->toDateString(), 'mode' => 'delivery']) }}"
+                           class="font-bold text-orange-700 hover:underline">Buka Laporan Lengkap</a>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div class="text-[10px] font-bold uppercase text-slate-500">Total Jarak</div>
+                            <div class="font-extrabold text-orange-700 mt-0.5">{{ number_format($stravaSummary['total_distance_km'], 2) }} km</div>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div class="text-[10px] font-bold uppercase text-slate-500">Waktu Bergerak</div>
+                            <div class="font-extrabold text-blue-700 mt-0.5">{{ $stravaSummary['total_travel_formatted'] }}</div>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div class="text-[10px] font-bold uppercase text-slate-500">Waktu Berhenti</div>
+                            <div class="font-extrabold text-emerald-700 mt-0.5">{{ $stravaSummary['total_dwell_formatted'] }}</div>
+                        </div>
+                        <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div class="text-[10px] font-bold uppercase text-slate-500">Kecepatan Rata2</div>
+                            <div class="font-extrabold text-slate-900 mt-0.5">{{ number_format($stravaSummary['avg_speed_kmh'] ?? 0, 1) }} km/j</div>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="tbl w-full text-[11px]">
+                            <thead>
+                                <tr>
+                                    <th class="text-center w-8">No</th>
+                                    <th>Titik Penghentian</th>
+                                    <th class="text-center">Tiba</th>
+                                    <th class="text-center">Berhenti</th>
+                                    <th class="text-right">Jarak Segmen</th>
+                                    <th class="text-right">Waktu / Kec.</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($dayReport['activities'] as $sp)
+                                    <tr>
+                                        <td class="text-center font-bold">{{ $sp['seq'] }}</td>
+                                        <td class="font-semibold text-slate-900">{{ $sp['outlet_name'] }}</td>
+                                        <td class="text-center font-mono">{{ $sp['checkin_time'] }}</td>
+                                        <td class="text-center font-mono">{{ $sp['dwell_label'] }}</td>
+                                        <td class="text-right font-mono font-bold">{{ number_format($sp['distance_km'], 2) }} km</td>
+                                        <td class="text-right font-mono">{{ $sp['travel_label'] }} ({{ number_format($sp['avg_speed_kmh'] ?? 0, 1) }} km/j)</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            @endif
+
             @if($task->geofenceEvents && $task->geofenceEvents->isNotEmpty())
-                <div class="border-t border-white/10 pt-4 space-y-2 text-xs">
-                    <div class="font-bold text-white">Riwayat Event Geofence pada Tugas Ini ({{ $task->geofenceEvents->count() }})</div>
+                <div class="border-t border-slate-200 pt-4 space-y-2 text-xs">
+                    <div class="font-bold text-slate-900">Riwayat Event Geofence pada Tugas Ini ({{ $task->geofenceEvents->count() }})</div>
                     <div class="space-y-1.5">
                         @foreach($task->geofenceEvents as $gev)
                             <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
@@ -169,16 +244,16 @@
     <!-- Right Map & Admin Actions -->
     <div class="space-y-6">
         <div class="glass p-5 space-y-3">
-            <h3 class="text-sm font-extrabold text-white">Peta Verifikasi Lokasi Tugas</h3>
-            <div id="task-detail-map" class="h-64 rounded-2xl overflow-hidden border border-white/10"></div>
-            <p class="text-[11px] text-slate-400">
+            <h3 class="text-sm font-extrabold text-slate-900">{{ !$isPickup ? 'Peta Rute & Penghentian Kurir Delivery' : 'Peta Verifikasi Lokasi Tugas' }}</h3>
+            <div id="task-detail-map" class="h-64 rounded-2xl overflow-hidden border border-slate-200"></div>
+            <p class="text-[11px] text-slate-600">
                 Radius toleransi lokasi: <b>{{ $task->outlet?->radius_meters }} meter</b>.
             </p>
         </div>
 
         @if(auth()->user()->canManage() && !$task->isFinal())
             <div class="glass p-5 space-y-3">
-                <h3 class="text-sm font-extrabold text-white">Batalkan Penugasan</h3>
+                <h3 class="text-sm font-extrabold text-slate-900">Batalkan Penugasan</h3>
                 <form method="POST" action="{{ route('hrd.tasks.cancel', $task) }}" class="space-y-3"
                       data-confirm="Batalkan tugas {{ $task->task_number }}?">
                     @csrf
@@ -209,6 +284,32 @@ window.hsmReady(() => {
     @if($task->end_latitude && $task->end_longitude)
         L.marker([{{ $task->end_latitude }}, {{ $task->end_longitude }}], { icon: window.hsmPinIcon('#10b981') })
             .addTo(map).bindPopup('Lokasi Selesai ({{ $task->end_distance_meters }} m)');
+    @endif
+
+    @if(!$isPickup && !empty($dayReport['map_data']['polyline']))
+        const poly = @js($dayReport['map_data']['polyline']);
+        const stops = @js($dayReport['map_data']['stops'] ?? []);
+        const bounds = [];
+        if (poly.length >= 2) {
+            const latLngs = poly.map((p) => [p.lat, p.lng]);
+            L.polyline(latLngs, { color: '#ffffff', weight: 7, opacity: 0.9 }).addTo(map);
+            L.polyline(latLngs, { color: '#ea580c', weight: 4, opacity: 0.95 }).addTo(map);
+            latLngs.forEach((ll) => bounds.push(ll));
+        }
+        stops.forEach((s) => {
+            if (!s.lat || !s.lng) return;
+            const icon = L.divIcon({
+                className: '',
+                html: `<div style="width:24px;height:24px;border-radius:9999px;background:#ea580c;color:#ffffff;border:2px solid #ffffff;box-shadow:0 2px 6px rgba(15,23,42,0.35);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:10px;">${s.seq}</div>`,
+                iconSize: [24, 24],
+                iconAnchor: [12, 12],
+            });
+            L.marker([s.lat, s.lng], { icon }).addTo(map).bindPopup(`<b>#${s.seq} ${s.outlet_name}</b><br>Tiba: ${s.checkin_time} &bull; Jarak: ${s.distance_km} km (${s.travel_minutes} mnt)`);
+            bounds.push([s.lat, s.lng]);
+        });
+        if (bounds.length >= 2) {
+            map.fitBounds(bounds, { padding: [24, 24], maxZoom: 16 });
+        }
     @endif
 });
 </script>

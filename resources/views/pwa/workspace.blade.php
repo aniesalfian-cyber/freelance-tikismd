@@ -176,13 +176,13 @@
                         {{ $shiftReport ? 'Sudah Dilaporkan' : 'Wajib Sebelum '.$eodDeadline.' WITA' }}
                     </span>
                     <h3 class="text-sm font-extrabold text-slate-900 mt-1">
-                        {{ $shiftReport ? 'Laporan Akhir Hari Telah Tersimpan' : 'Laporan Wajib Akhir Hari' }}
+                        {{ $shiftReport ? 'Laporan Akhir Hari Telah Tersimpan' : 'Wajib Centang & Laporan Akhir Hari' }}
                     </h3>
                     <p class="text-xs text-slate-600 mt-0.5">
                         @if($shiftReport)
                             Terkirim pukul {{ $shiftReport->submitted_at?->format('H:i') }} WITA ({{ $shiftReport->berhasil_count }} berhasil, {{ $shiftReport->pickup_kosong_count }} pickup kosong, {{ $shiftReport->gagal_count }} gagal, {{ $shiftReport->transfer_count }} transfer).
                         @else
-                            Anda tidak perlu menekan tombol mulai tugas di tiap gerai. Cukup pastikan seluruh <b>{{ $total }} pekerjaan</b> dilaporkan status akhirnya sore ini.
+                            Centang status setiap tugas saat selesai di lapangan atau lengkapi seluruh <b>{{ $total }} pekerjaan</b> di akhir jam kerja.
                         @endif
                     </p>
                 </div>
@@ -277,6 +277,11 @@
                         <div class="min-w-0">
                             <div class="flex items-center gap-1.5 flex-wrap">
                                 <span class="badge {{ $t->statusBadge() }} text-[10px]">{{ $t->statusLabel() }}</span>
+                                @if($t->isReported())
+                                    <span class="badge badge-success text-[10px]">Dicentang</span>
+                                @elseif($t->status !== 'cancelled')
+                                    <span class="badge badge-warning text-[10px]">Belum Dicentang</span>
+                                @endif
                                 <span class="text-[10px] font-mono text-slate-500">{{ $t->startTimeShort() }} (SLA {{ $t->estimated_duration_minutes }}m)</span>
                                 @if($t->auto_checkin_at)
                                     <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">

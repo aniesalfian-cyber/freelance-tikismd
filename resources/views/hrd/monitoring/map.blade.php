@@ -32,9 +32,13 @@
         </div>
 
         <div class="glass p-4">
-            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Kunjungan Gerai</div>
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {{ $mode === 'delivery' ? 'Total Penghentian' : 'Total Kunjungan Gerai' }}
+            </div>
             <div class="mt-1 text-2xl font-extrabold text-slate-900" x-text="summary.total_visits ?? 0"></div>
-            <div class="text-[11px] text-slate-600 mt-0.5">Check-in lokasi tercatat</div>
+            <div class="text-[11px] text-slate-600 mt-0.5">
+                {{ $mode === 'delivery' ? 'Titik berhenti pengantaran terdeteksi' : 'Check-in lokasi tercatat' }}
+            </div>
         </div>
 
         <div class="glass p-4">
@@ -183,8 +187,18 @@
                                     <div class="font-semibold truncate"
                                          :class="c.has_departed_office ? 'text-emerald-800' : (c.has_checked_in ? 'text-amber-800' : 'text-slate-500')"
                                          x-text="c.status_label"></div>
+                                    <template x-if="c.check_in_time || c.departed_at">
+                                        <div class="text-[10px] font-mono text-slate-600 truncate">
+                                            <span x-show="c.check_in_time" x-text="'Hadir ' + (c.check_in_time || '').slice(0,5)"></span>
+                                            <span x-show="c.check_in_time && c.departed_at"> &rarr; </span>
+                                            <span x-show="c.departed_at" x-text="'Keluar ' + (c.departed_at || '').slice(0,5)"></span>
+                                            <span x-show="c.office_prep_formatted" class="text-slate-500" x-text="' (' + c.office_prep_formatted + ')'"></span>
+                                        </div>
+                                    </template>
                                     <div class="flex items-center justify-between text-slate-500 gap-2">
-                                        <span x-text="c.visits_count + ' kunjungan • ' + c.travel_formatted"></span>
+                                        <span x-text="mode === 'delivery'
+                                            ? (c.visits_count + ' stop • ' + c.travel_formatted + (c.avg_speed_kmh ? ' • ' + c.avg_speed_kmh + ' km/j' : ''))
+                                            : (c.visits_count + ' kunjungan • ' + c.travel_formatted)"></span>
                                         <a :href="c.detail_url"
                                            class="font-bold text-orange-700 hover:underline flex-none">
                                             Detail Log
@@ -548,12 +562,17 @@ window.courierRouteMonitor = function (cfg) {
                         }).addTo(this.layerGroup);
 
                         stopMarker.bindPopup(
-                            `<div style="font-size:12px;min-width:190px;">` +
+                            `<div style="font-size:12px;min-width:210px;">` +
                             `<div style="font-weight:800;color:#0f172a;">${this.esc(c.name)} (#${idx + 1})</div>` +
                             `<div style="font-weight:700;color:${c.color};margin-top:2px;">${this.esc(st.outlet_name)}</div>` +
                             `<div style="font-family:monospace;font-size:11px;color:#334155;margin-top:2px;">${this.formatCoord(st.lat, st.lng)}</div>` +
-                            `<div style="color:#475569;margin-top:4px;">Check-In: <b>${this.esc(st.checkin_time)}</b><br>Check-Out: <b>${this.esc(st.checkout_time)}</b><br>Jarak: <b>${st.distance_km} km</b> (${this.esc(st.travel_label)})</div>` +
-                            `</div>`
+                            `<div style="color:#475569;margin-top:4px;line-height:1.45;">` +
+                            `Dari: <b>${this.esc(st.origin_name || 'Kantor Utama')}</b><br>` +
+                            `Tiba: <b>${this.esc(st.checkin_time)}</b> &bull; Keluar: <b>${this.esc(st.checkout_time)}</b><br>` +
+                            `Durasi Lokasi: <b>${this.esc(st.dwell_label || '-')}</b><br>` +
+                            `Tempuh: <b>${st.distance_km} km</b> (${this.esc(st.travel_label)})` +
+                            (st.avg_speed_kmh ? ` &bull; ${st.avg_speed_kmh} km/j` : '') +
+                            `</div></div>`
                         );
                         if (!isDimmed) {
                             bounds.push([st.lat, st.lng]);
@@ -587,8 +606,10 @@ window.courierRouteMonitor = function (cfg) {
                             <div style="font-size:11px;color:#475569;">${this.esc(c.division)}</div>
                             <div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
                                 <div>Status Terakhir: <b style="color:#0f172a;">${this.esc(c.status_label)}</b></div>
+                                ${c.check_in_time ? `<div>Absen Hadir: <b>${this.esc(c.check_in_time)}</b>${c.departed_at ? ` &rarr; Keluar Kantor: <b>${this.esc(c.departed_at)}</b>` : ''}</div>` : ''}
                                 <div>Waktu Update: <b>${this.esc(c.last_update_label)}</b></div>
-                                <div>Rute: <b>${c.distance_km} km</b> (${this.esc(c.travel_formatted)}) &bull; ${c.visits_count} kunjungan</div>
+                                <div>Rute: <b>${c.distance_km} km</b> (${this.esc(c.travel_formatted)}) &bull; ${c.visits_count} ${this.mode === 'delivery' ? 'penghentian' : 'kunjungan'}${c.avg_speed_kmh ? ` &bull; ${c.avg_speed_kmh} km/j` : ''}</div>
+                                ${this.mode === 'delivery' && c.stopped_formatted ? `<div>Waktu Berhenti: <b>${this.esc(c.stopped_formatted)}</b></div>` : ''}
                             </div>
                             <a href="${this.esc(c.detail_url)}" style="display:inline-block;width:100%;text-align:center;background:#ea580c;color:#ffffff;font-weight:800;padding:7px 10px;border-radius:8px;text-decoration:none;">
                                 Lihat Detail Log Aktivitas

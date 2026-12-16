@@ -20,7 +20,13 @@ class AutoGeofenceService
     public function __construct(
         protected GeofencingService $geo,
         protected AttendanceService $attendance,
+        protected ?RoadRoutingService $roadRouting = null,
     ) {}
+
+    protected function roadRouter(): RoadRoutingService
+    {
+        return $this->roadRouting ??= app(RoadRoutingService::class);
+    }
 
     /**
      * Kembalikan konfigurasi geofence aktif hari ini untuk kurir (Kantor Utama + titik tugas hari berjalan).
@@ -431,9 +437,23 @@ class AutoGeofenceService
         $workDate = $recordedAt->toDateString();
 
         return DB::transaction(function () use ($user, $outlet, $uuid, $lat, $lng, $accuracy, $distance, $recordedAt, $dwellSeconds, $workDate, $isOffline) {
+            User::whereKey($user->id)->lockForUpdate()->first();
+
             $openCheckin = $this->findOpenLocationCheckin($user->id, $outlet->id, $workDate, lock: true);
             if ($openCheckin) {
                 return ['saved' => false, 'reason' => 'already_recorded', 'event' => $openCheckin];
+            }
+
+            // Cegah duplikasi check-in di outlet yang sama dalam rentang 90 detik akibat race sync PWA vs Native APK.
+            $recentDuplicate = GeofenceEvent::query()
+                ->where('user_id', $user->id)
+                ->where('outlet_id', $outlet->id)
+                ->whereDate('work_date', $workDate)
+                ->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKIN)
+                ->whereBetween('recorded_at', [$recordedAt->copy()->subSeconds(90), $recordedAt->copy()->addSeconds(90)])
+                ->first();
+            if ($recentDuplicate) {
+                return ['saved' => false, 'reason' => 'already_recorded', 'event' => $recentDuplicate];
             }
 
             $matchingTasks = TaskAssignment::query()
@@ -532,14 +552,18 @@ class AutoGeofenceService
         $workDate = $recordedAt->toDateString();
 
         return DB::transaction(function () use ($user, $outlet, $uuid, $lat, $lng, $accuracy, $distance, $recordedAt, $workDate, $isOffline) {
+            User::whereKey($user->id)->lockForUpdate()->first();
+
             $openCheckin = $this->findOpenLocationCheckin($user->id, $outlet->id, $workDate, lock: true);
             if (! $openCheckin) {
                 return ['saved' => false, 'reason' => 'no_open_checkin'];
             }
 
+            $effectiveExitAt = $this->refineLocationCheckoutTimestamp($user->id, $workDate, $outlet, $openCheckin->recorded_at, $recordedAt, $distance);
+
             $totalDwell = max(
                 (int) ($openCheckin->dwell_seconds ?? 0),
-                max(0, (int) $openCheckin->recorded_at->diffInSeconds($recordedAt, false))
+                max(0, (int) $openCheckin->recorded_at->diffInSeconds($effectiveExitAt, false))
             );
 
             $event = GeofenceEvent::create([
@@ -549,7 +573,7 @@ class AutoGeofenceService
                 'task_assignment_id' => $openCheckin->task_assignment_id,
                 'work_date' => $workDate,
                 'event_type' => GeofenceEvent::TYPE_LOCATION_CHECKOUT,
-                'recorded_at' => $recordedAt,
+                'recorded_at' => $effectiveExitAt,
                 'synced_at' => now(),
                 'latitude' => $lat,
                 'longitude' => $lng,
@@ -574,7 +598,7 @@ class AutoGeofenceService
             $dwellMinutes = max(1, (int) ceil($totalDwell / 60));
             foreach ($matchingTasks as $task) {
                 $task->update([
-                    'auto_checkout_at' => $recordedAt,
+                    'auto_checkout_at' => $effectiveExitAt,
                     'auto_dwell_seconds' => ($task->auto_dwell_seconds ?? 0) > 0
                         ? max((int) $task->auto_dwell_seconds, $totalDwell)
                         : $totalDwell,
@@ -587,7 +611,7 @@ class AutoGeofenceService
 
             ActivityLogger::log(
                 'geofence.location_checkout',
-                "Auto check-out dari {$outlet->name} pukul {$recordedAt->format('H:i:s')} WITA (durasi kunjungan {$dwellMinutes} menit)",
+                "Auto check-out dari {$outlet->name} pukul {$effectiveExitAt->format('H:i:s')} WITA (durasi kunjungan {$dwellMinutes} menit)",
                 $event,
                 $user->id
             );
@@ -719,6 +743,7 @@ class AutoGeofenceService
 
         $straightMeters = $this->geo->calculateDistance($originLat, $originLng, $destLat, $destLng);
         $effectiveMeters = $straightMeters;
+        $usedBreadcrumbs = false;
 
         if ($departedAt && $departedAt->lte($arrivedAt)) {
             $breadcrumbs = CourierLocationLog::query()
@@ -728,7 +753,7 @@ class AutoGeofenceService
                 ->orderBy('recorded_at')
                 ->get(['latitude', 'longitude']);
 
-            if ($breadcrumbs->count() >= 2) {
+            if ($breadcrumbs->count() >= 4) {
                 $pathMeters = 0.0;
                 $pLat = $originLat;
                 $pLng = $originLng;
@@ -742,19 +767,70 @@ class AutoGeofenceService
                 // Lindungi terhadap lonjakan GPS ekstrem dibanding garis lurus Haversine.
                 if ($pathMeters >= $straightMeters && $pathMeters <= max(500.0, $straightMeters * 3.0)) {
                     $effectiveMeters = $pathMeters;
+                    $usedBreadcrumbs = true;
                 }
             }
         }
 
-        $travelMinutes = ($departedAt && $arrivedAt->gte($departedAt))
-            ? max(0, (int) round($departedAt->diffInSeconds($arrivedAt, false) / 60))
+        $roadMetrics = $this->roadRouter()->getSegmentRouteMetrics($originLat, $originLng, $destLat, $destLng);
+        if (! $usedBreadcrumbs && $roadMetrics && ($roadMetrics['distance_m'] ?? 0) >= ($straightMeters * 0.9)) {
+            $effectiveMeters = (float) $roadMetrics['distance_m'];
+        }
+
+        $diffSeconds = ($departedAt && $arrivedAt->gte($departedAt))
+            ? (int) $departedAt->diffInSeconds($arrivedAt, false)
             : 0;
+
+        $travelMinutes = max(0, (int) round($diffSeconds / 60));
+
+        // Bila checkout titik asal & check-in tujuan tercatat hampir bersamaan (telat exit ping) pada jarak >= 150m,
+        // gunakan estimasi durasi rute jalan OSRM / kecepatan rata-rata kota (25 km/j) agar waktu tempuh tidak 0 menit.
+        if ($diffSeconds < 60 && $effectiveMeters >= 150 && ($originOutlet?->id !== $destination->id)) {
+            if ($roadMetrics && ($roadMetrics['duration_minutes'] ?? 0) > 0) {
+                $travelMinutes = (int) $roadMetrics['duration_minutes'];
+            } else {
+                $travelMinutes = max(1, (int) round(($effectiveMeters / 1000) / 25 * 60));
+            }
+        }
 
         return [
             'origin_outlet_id' => $originOutlet?->id,
             'travel_distance_km' => round($effectiveMeters / 1000, 3),
             'travel_duration_minutes' => $travelMinutes,
         ];
+    }
+
+    /**
+     * Apabila ping keluar gerai baru terbaca saat kurir sudah jauh (> radius + buffer + 120 m),
+     * periksa breadcrumb di antara jam masuk & keluar untuk mencari waktu keluar radius yang lebih akurat.
+     */
+    protected function refineLocationCheckoutTimestamp(
+        int $userId,
+        string $workDate,
+        Outlet $outlet,
+        Carbon $checkinAt,
+        Carbon $detectedExitAt,
+        int $exitDistanceMeters
+    ): Carbon {
+        $exitBuffer = $this->geo->exitBufferMeters();
+        if ($exitDistanceMeters <= ($outlet->radius_meters + $exitBuffer + 120)) {
+            return $detectedExitAt;
+        }
+
+        $firstOutside = CourierLocationLog::query()
+            ->where('user_id', $userId)
+            ->whereDate('work_date', $workDate)
+            ->where('recorded_at', '>', $checkinAt)
+            ->where('recorded_at', '<', $detectedExitAt)
+            ->orderBy('recorded_at')
+            ->get(['latitude', 'longitude', 'recorded_at'])
+            ->first(function (CourierLocationLog $log) use ($outlet, $exitBuffer) {
+                $d = $this->geo->calculateDistance($log->latitude, $log->longitude, $outlet->latitude, $outlet->longitude);
+
+                return $d > ($outlet->radius_meters + $exitBuffer + 20);
+            });
+
+        return $firstOutside?->recorded_at?->copy() ?? $detectedExitAt;
     }
 
     public function refreshDailyShiftTravelTotals(int $userId, string $workDate): void

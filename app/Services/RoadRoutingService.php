@@ -21,6 +21,55 @@ class RoadRoutingService
 
     public function __construct(protected GeofencingService $geo) {}
 
+    public function getSegmentRouteMetrics(float $lat1, float $lng1, float $lat2, float $lng2): ?array
+    {
+        if (! config('services.osrm.enabled', true)) {
+            return null;
+        }
+
+        $baseUrl = rtrim((string) config('services.osrm.base_url', 'https://router.project-osrm.org'), '/');
+        if ($baseUrl === '') {
+            return null;
+        }
+
+        $dist = $this->geo->calculateDistance($lat1, $lng1, $lat2, $lng2);
+        if ($dist < self::MIN_ROUTABLE_METERS || $dist > self::MAX_ROUTABLE_METERS) {
+            return null;
+        }
+
+        $key = $this->segmentCacheKey($lat1, $lng1, $lat2, $lng2);
+        $cached = Cache::get($key);
+
+        if (! is_array($cached) || ! isset($cached['status'])) {
+            $waypoints = [
+                ['lat' => $lat1, 'lng' => $lng1, 'time' => '', 'kind' => 'anchor'],
+                ['lat' => $lat2, 'lng' => $lng2, 'time' => '', 'kind' => 'anchor'],
+            ];
+            $resolved = [];
+            $segmentKeys = [0 => $key];
+            $this->resolveAndCacheChunk($waypoints, [0], $segmentKeys, $resolved, $baseUrl);
+            $cached = Cache::get($key);
+        }
+
+        if (! is_array($cached) || ($cached['status'] ?? null) !== 'ok') {
+            return null;
+        }
+
+        $distanceMeters = (float) ($cached['distance_m'] ?? 0);
+        $durationSeconds = (float) ($cached['duration_s'] ?? 0);
+        if ($distanceMeters <= 0) {
+            return null;
+        }
+
+        return [
+            'distance_m' => $distanceMeters,
+            'distance_km' => round($distanceMeters / 1000, 3),
+            'duration_s' => $durationSeconds,
+            'duration_minutes' => $durationSeconds > 0 ? max(1, (int) round($durationSeconds / 60)) : 0,
+            'coords' => $cached['coords'] ?? [],
+        ];
+    }
+
     /**
      * @param  array<int, array{lat: float, lng: float, time: string, kind: string}>  $points
      * @return array<int, array{lat: float, lng: float, time: string, kind: string}>
@@ -181,9 +230,15 @@ class RoadRoutingService
             $legs = $response->json('routes.0.legs', []);
             if (count($legs) === count($chunkSegIndices)) {
                 foreach ($chunkSegIndices as $offset => $segIdx) {
-                    $coords = $this->extractLegCoordinates($legs[$offset] ?? []);
+                    $leg = $legs[$offset] ?? [];
+                    $coords = $this->extractLegCoordinates($leg);
                     $resolvedSegments[$segIdx] = $coords;
-                    Cache::put($segmentKeys[$segIdx], ['status' => 'ok', 'coords' => $coords], now()->addDays(7));
+                    Cache::put($segmentKeys[$segIdx], [
+                        'status' => 'ok',
+                        'coords' => $coords,
+                        'distance_m' => (float) ($leg['distance'] ?? 0),
+                        'duration_s' => (float) ($leg['duration'] ?? 0),
+                    ], now()->addDays(7));
                 }
 
                 return;
@@ -195,7 +250,12 @@ class RoadRoutingService
                 $segIdx = $chunkSegIndices[0];
                 $coords = $this->convertGeoJsonCoordinates($fullCoords);
                 $resolvedSegments[$segIdx] = $coords;
-                Cache::put($segmentKeys[$segIdx], ['status' => 'ok', 'coords' => $coords], now()->addDays(7));
+                Cache::put($segmentKeys[$segIdx], [
+                    'status' => 'ok',
+                    'coords' => $coords,
+                    'distance_m' => (float) $response->json('routes.0.distance', 0),
+                    'duration_s' => (float) $response->json('routes.0.duration', 0),
+                ], now()->addDays(7));
 
                 return;
             }
@@ -308,7 +368,7 @@ class RoadRoutingService
     protected function segmentCacheKey(float $lat1, float $lng1, float $lat2, float $lng2): string
     {
         return sprintf(
-            'osrm_seg:v1:%.5f,%.5f:%.5f,%.5f',
+            'osrm_seg:v2:%.5f,%.5f:%.5f,%.5f',
             $lat1,
             $lng1,
             $lat2,

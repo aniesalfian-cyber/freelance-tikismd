@@ -164,6 +164,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('tasks', [Pwa\TaskController::class, 'index'])->name('tasks.index');
         Route::get('tasks/{task}', [Pwa\TaskController::class, 'show'])->name('tasks.show');
+        Route::post('tasks/{task}/report-status', [Pwa\TaskController::class, 'reportStatus'])->middleware('throttle:30,1')->name('tasks.report-status');
         Route::post('tasks/{task}/proof', [Pwa\TaskController::class, 'uploadProof'])->middleware('throttle:30,1')->name('tasks.proof');
         Route::post('tasks/{task}/start', [Pwa\TaskController::class, 'start'])->middleware('throttle:30,1')->name('tasks.start');
         Route::post('tasks/{task}/complete', [Pwa\TaskController::class, 'complete'])->middleware('throttle:30,1')->name('tasks.complete');

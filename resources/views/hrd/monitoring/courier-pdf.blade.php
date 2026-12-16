@@ -65,6 +65,7 @@
         </tr>
     </table>
 
+    @php($isDeliveryMode = ($p['mode'] ?? 'pickup') === 'delivery')
     <!-- Ringkasan Total -->
     <table class="summary-table">
         <tr>
@@ -73,19 +74,54 @@
                 <div class="summary-val">{{ number_format($s['total_distance_km'], 2) }} km</div>
             </td>
             <td>
-                <div class="summary-label">Total Waktu Tempuh</div>
+                <div class="summary-label">{{ $isDeliveryMode ? 'Waktu Bergerak' : 'Total Waktu Tempuh' }}</div>
                 <div class="summary-val">{{ $s['total_travel_formatted'] }}</div>
             </td>
             <td>
-                <div class="summary-label">Total Durasi Lokasi</div>
+                <div class="summary-label">{{ $isDeliveryMode ? 'Waktu Berhenti' : 'Total Durasi Lokasi' }}</div>
                 <div class="summary-val">{{ $s['total_dwell_formatted'] }}</div>
             </td>
             <td>
-                <div class="summary-label">Kunjungan / Tugas Selesai</div>
+                <div class="summary-label">Rata-Rata Kecepatan</div>
+                <div class="summary-val">{{ number_format($s['avg_speed_kmh'] ?? 0, 1) }} km/j</div>
+            </td>
+            <td>
+                <div class="summary-label">{{ $isDeliveryMode ? 'Penghentian / Tugas' : 'Kunjungan / Tugas Selesai' }}</div>
                 <div class="summary-val">{{ $s['total_visits'] }} titik / {{ $s['completed_tasks'] }} dari {{ $s['total_tasks'] }}</div>
             </td>
         </tr>
     </table>
+
+    @if(!empty($report['daily_summaries']))
+        <table class="data-table" style="margin-bottom: 10px;">
+            <thead>
+                <tr>
+                    <th>Tanggal</th>
+                    <th style="text-align:center;">Absensi Hadir</th>
+                    <th style="text-align:center;">Checkout Kantor Pusat</th>
+                    <th style="text-align:center;">Persiapan Kantor</th>
+                    <th style="text-align:center;">{{ $isDeliveryMode ? 'Penghentian' : 'Kunjungan' }}</th>
+                    <th style="text-align:right;">Jarak</th>
+                    <th style="text-align:right;">Waktu Tempuh</th>
+                    <th style="text-align:right;">Kecepatan</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach($report['daily_summaries'] as $ds)
+                    <tr>
+                        <td>{{ $ds['date_label'] }}</td>
+                        <td style="text-align:center;">{{ $ds['check_in'] }}</td>
+                        <td style="text-align:center;">{{ $ds['office_checkout'] }}</td>
+                        <td style="text-align:center;">{{ $ds['office_prep_formatted'] ?? '-' }}</td>
+                        <td style="text-align:center;">{{ $ds['visits'] }}</td>
+                        <td style="text-align:right;">{{ number_format($ds['distance_km'], 2) }} km</td>
+                        <td style="text-align:right;">{{ $ds['travel_formatted'] }}</td>
+                        <td style="text-align:right;">{{ number_format($ds['avg_speed_kmh'] ?? 0, 1) }} km/j</td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    @endif
 
     <!-- 2. Peta Rute Karyawan -->
     @if(!empty($routeMapDataUri))

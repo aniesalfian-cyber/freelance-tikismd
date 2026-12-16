@@ -1,6 +1,17 @@
 @extends('layouts.app', ['title' => 'Detail Lokasi & Tugas', 'subtitle' => $task->task_number.' • '.$task->outlet->name])
 
 @section('content')
+@php
+    $isPickup = $task->isPickupTask();
+    $daySummary = $dayReport['daily_summaries'][0] ?? null;
+    $stravaSummary = $dayReport['summary'] ?? null;
+    $matchedStop = collect($dayReport['activities'] ?? [])->first(fn ($a) => ($a['task_id'] ?? null) === $task->id)
+        ?? collect($dayReport['activities'] ?? [])->first(fn ($a) => ($a['outlet_id'] ?? null) === $task->outlet_id);
+    $firstCheckinEv = $task->geofenceEvents?->firstWhere('event_type', \App\Models\GeofenceEvent::TYPE_LOCATION_CHECKIN);
+    $displayOrigin = $matchedStop['origin_name'] ?? $firstCheckinEv?->originOutlet?->name ?? 'Kantor Utama';
+    $displayDistKm = $matchedStop['distance_km'] ?? $task->travel_distance_km;
+    $displayTravelMins = $matchedStop['travel_minutes'] ?? $task->travel_duration_minutes;
+@endphp
 <div class="max-w-xl mx-auto space-y-4 pb-6"
      x-data="{
          outletLat: {{ $task->outlet->latitude ?? -0.502106 }},
@@ -12,6 +23,14 @@
          accuracy: null,
          map: null,
          userMarker: null,
+         lat: null,
+         lng: null,
+         resStatus: @js(old('resolution_status', $task->resolution_status ?? '')),
+         failureReason: @js(old('failure_reason', $task->failure_reason ?? '')),
+         targetUserId: @js((string) old('transferred_to_user_id', $task->transferred_to_user_id ?? '')),
+         transferNotes: @js(old('transfer_notes', $task->transfer_notes ?? '')),
+         itemNotes: @js(old('notes', $task->notes ?? '')),
+         submittingStatus: false,
          initTaskMap() {
              const el = document.getElementById('pwa-task-map');
              if (el && window.hsmCreateMap) {
@@ -25,8 +44,40 @@
                  L.marker([this.outletLat, this.outletLng], { icon: window.hsmPinIcon('#ea580c') })
                      .addTo(this.map)
                      .bindPopup(@js($task->outlet->name));
+
+                 @if(!$isPickup && !empty($dayReport['map_data']['polyline']))
+                     const poly = @js($dayReport['map_data']['polyline']);
+                     const stops = @js($dayReport['map_data']['stops'] ?? []);
+                     const bounds = [];
+                     if (poly.length >= 2) {
+                         const latLngs = poly.map((p) => [p.lat, p.lng]);
+                         L.polyline(latLngs, { color: '#ffffff', weight: 7, opacity: 0.9 }).addTo(this.map);
+                         L.polyline(latLngs, { color: '#ea580c', weight: 4, opacity: 0.95 }).addTo(this.map);
+                         latLngs.forEach((ll) => bounds.push(ll));
+                     }
+                     stops.forEach((s) => {
+                         if (!s.lat || !s.lng) return;
+                         const icon = L.divIcon({
+                             className: '',
+                             html: `<div style="width:22px;height:22px;border-radius:9999px;background:#ea580c;color:#ffffff;border:2px solid #ffffff;box-shadow:0 2px 6px rgba(15,23,42,0.35);display:flex;align-items:center;justify-content:center;font-weight:900;font-size:10px;">${s.seq}</div>`,
+                             iconSize: [22, 22],
+                             iconAnchor: [11, 11],
+                         });
+                         L.marker([s.lat, s.lng], { icon }).addTo(this.map).bindPopup(`<b>#${s.seq} ${s.outlet_name}</b><br>${s.checkin_time} (${s.distance_km} km)`);
+                         bounds.push([s.lat, s.lng]);
+                     });
+                     if (bounds.length >= 2) {
+                         this.map.fitBounds(bounds, { padding: [20, 20], maxZoom: 16 });
+                     }
+                 @endif
              }
              this.refreshDistance();
+         },
+         canSaveStatus() {
+             if (!this.resStatus || this.submittingStatus) return false;
+             if (this.resStatus === 'gagal' && (!this.failureReason || this.failureReason.trim().length < 5)) return false;
+             if (this.resStatus === 'transfer' && !this.targetUserId) return false;
+             return true;
          },
          refreshDistance() {
              const c = window.__hsmLatestCoords;
@@ -41,6 +92,8 @@
              }
          },
          applyCoords(lat, lng, acc) {
+             this.lat = lat;
+             this.lng = lng;
              this.accuracy = acc;
              this.distance = window.hsmDistanceMeters(lat, lng, this.outletLat, this.outletLng);
              if (this.map) {
@@ -154,11 +207,154 @@
                     @endif
                 </div>
             </div>
+            <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Berangkat Dari</div>
+                <div class="font-bold text-slate-900 mt-0.5 truncate">{{ $displayOrigin }}</div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                <div class="text-[10px] font-bold uppercase text-slate-500">Jarak &amp; Waktu Tempuh</div>
+                <div class="font-mono font-bold text-blue-800 mt-0.5">
+                    {{ $displayDistKm !== null ? number_format((float) $displayDistKm, 2).' km' : '-' }}
+                    {{ $displayTravelMins !== null ? '('.$displayTravelMins.' mnt)' : '' }}
+                </div>
+            </div>
         </div>
         <p class="text-[11px] text-slate-600">
             Sistem mencatat waktu tiba secara otomatis setelah Anda berada di dalam radius {{ $task->outlet->radius_meters }} meter minimal selama {{ \App\Models\Setting::get('geofence_dwell_seconds', 45) }} detik, lalu menghitung durasi saat Anda meninggalkan lokasi.
         </p>
     </div>
+
+    @if(!$isPickup && $stravaSummary && (!empty($dayReport['activities']) || ($stravaSummary['total_distance_km'] ?? 0) > 0))
+        <!-- Telemetri Pengantaran Gaya Strava -->
+        <div class="glass p-4 space-y-3 border border-orange-300/80 bg-orange-50/30">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-slate-900">Telemetri Rute &amp; Penghentian Pengantaran</span>
+                <span class="badge badge-orange text-[10px]">{{ count($dayReport['activities'] ?? []) }} Penghentian</span>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Total Jarak</div>
+                    <div class="font-extrabold text-orange-700">{{ number_format($stravaSummary['total_distance_km'], 2) }} km</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Waktu Bergerak</div>
+                    <div class="font-extrabold text-blue-700">{{ $stravaSummary['total_travel_formatted'] }}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Waktu Berhenti</div>
+                    <div class="font-extrabold text-emerald-700">{{ $stravaSummary['total_dwell_formatted'] }}</div>
+                </div>
+                <div class="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <div class="text-[10px] font-bold uppercase text-slate-500">Kec. Rata-rata</div>
+                    <div class="font-extrabold text-slate-900">{{ number_format($stravaSummary['avg_speed_kmh'] ?? 0, 1) }} km/j</div>
+                </div>
+            </div>
+            @if(!empty($dayReport['activities']))
+                <div class="space-y-1.5 text-[11px]">
+                    @foreach($dayReport['activities'] as $sp)
+                        <div class="p-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-bold text-slate-900 truncate">#{{ $sp['seq'] }} {{ $sp['outlet_name'] }}</div>
+                                <div class="text-slate-600">Tiba {{ $sp['checkin_time'] }} &bull; Berhenti {{ $sp['dwell_label'] }}</div>
+                            </div>
+                            <div class="text-right font-mono flex-none">
+                                <div class="font-bold text-slate-900">{{ number_format($sp['distance_km'], 2) }} km</div>
+                                <div class="text-slate-600">{{ $sp['travel_label'] }}</div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+    @endif
+
+    @if($task->status !== \App\Models\TaskAssignment::STATUS_CANCELLED || $task->resolution_status === \App\Models\TaskAssignment::RESOLUTION_TRANSFER)
+        <!-- Centang Penyelesaian Tugas Ini (Terintegrasi dengan Laporan Akhir Hari) -->
+        <form method="POST" action="{{ route('pwa.tasks.report-status', $task) }}"
+              @submit="if (!canSaveStatus()) { $event.preventDefault(); return; } submittingStatus = true;"
+              class="glass p-4 space-y-3 border border-slate-300">
+            @csrf
+            <input type="hidden" name="latitude" :value="lat ?? ''">
+            <input type="hidden" name="longitude" :value="lng ?? ''">
+
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                    <h3 class="text-xs font-extrabold text-slate-900">Centang Status Penyelesaian Tugas Ini</h3>
+                    <p class="text-[11px] text-slate-600">Bisa dicentang sekarang setelah selesai atau di akhir jam kerja ({{ $dayReported }}/{{ $dayTotal }} tugas dicentang).</p>
+                </div>
+                @if($task->isReported())
+                    <span class="badge badge-success text-[10px]">Sudah Dicentang</span>
+                @else
+                    <span class="badge badge-warning text-[10px]">Wajib Dicentang</span>
+                @endif
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <button type="button" @click="resStatus = 'berhasil'"
+                        class="min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold transition text-left cursor-pointer"
+                        :class="resStatus === 'berhasil' ? 'border-emerald-600 bg-emerald-600 text-white shadow' : 'border-slate-300 bg-white text-slate-800'">
+                    1. Berhasil
+                </button>
+                <button type="button" @click="resStatus = 'gagal'"
+                        class="min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold transition text-left cursor-pointer"
+                        :class="resStatus === 'gagal' ? 'border-red-600 bg-red-600 text-white shadow' : 'border-slate-300 bg-white text-slate-800'">
+                    2. Gagal
+                </button>
+                <button type="button" @click="resStatus = 'transfer'"
+                        class="min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold transition text-left cursor-pointer"
+                        :class="resStatus === 'transfer' ? 'border-amber-600 bg-amber-600 text-white shadow' : 'border-slate-300 bg-white text-slate-800'">
+                    3. Transfer Tugas
+                </button>
+                @if($isPickup)
+                    <button type="button" @click="resStatus = 'pickup_kosong'"
+                            class="min-h-11 px-3 py-2 rounded-xl border text-xs font-extrabold transition text-left cursor-pointer"
+                            :class="resStatus === 'pickup_kosong' ? 'border-sky-600 bg-sky-600 text-white shadow' : 'border-slate-300 bg-white text-slate-800'">
+                        4. Pickup Kosong
+                    </button>
+                @endif
+            </div>
+
+            <input type="hidden" name="resolution_status" x-model="resStatus">
+
+            <template x-if="resStatus === 'gagal'">
+                <div>
+                    <label class="label text-[11px] text-red-900">Alasan Kegagalan (Wajib diisi)</label>
+                    <input type="text" name="failure_reason" x-model="failureReason" class="input min-h-11 text-xs"
+                           placeholder="Contoh: Toko tutup / penerima tidak di tempat (min 5 karakter)">
+                </div>
+            </template>
+
+            <template x-if="resStatus === 'transfer'">
+                <div class="space-y-2">
+                    <div>
+                        <label class="label text-[11px] text-amber-950">Kurir Tujuan</label>
+                        <select name="transferred_to_user_id" x-model="targetUserId" class="input min-h-11 text-xs">
+                            <option value="">-- Pilih Kurir Penerima --</option>
+                            @foreach($transferTargets as $target)
+                                <option value="{{ $target->id }}">{{ $target->name }} ({{ $target->divisionName() }})</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="label text-[11px]">Catatan Pengalihan (Opsional)</label>
+                        <input type="text" name="transfer_notes" x-model="transferNotes" class="input min-h-11 text-xs"
+                               placeholder="Catatan untuk kurir pengganti...">
+                    </div>
+                </div>
+            </template>
+
+            <div>
+                <label class="label text-[11px]">Catatan Tugas (Opsional)</label>
+                <input type="text" name="notes" x-model="itemNotes" class="input min-h-11 text-xs"
+                       placeholder="Catatan tambahan (mis. resi / jumlah koli)...">
+            </div>
+
+            <button type="submit" :disabled="!canSaveStatus()"
+                    class="btn btn-primary min-h-11 w-full text-xs font-extrabold disabled:opacity-50">
+                <span x-text="submittingStatus ? 'Menyimpan Status...' : 'Simpan Centang Status Tugas'"></span>
+            </button>
+        </form>
+    @endif
 
     <!-- Peta Titik Lokasi -->
     <div class="glass p-4 space-y-2.5">
