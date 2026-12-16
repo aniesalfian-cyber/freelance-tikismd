@@ -44,11 +44,14 @@ class AutoGeofenceService
         $office = Outlet::mainOffice();
         $targetOutlets = $tasks->pluck('outlet')->filter()->unique('id')->values();
 
-        // Sertakan seluruh gerai/corporate aktif bagi kurir yang sedang bertugas agar kunjungan tugas dadakan pun tertangkap.
-        if ($isWorkingSession) {
+        // Sertakan seluruh gerai/corporate aktif bagi kurir agar kunjungan tugas dadakan maupun mode APK latar belakang tertangkap.
+        if ($isWorkingSession || ($user->isFreelancer() && $user->is_active)) {
             $allBranches = Outlet::active()->branches()->get(['id', 'name', 'code', 'type', 'latitude', 'longitude', 'radius_meters', 'is_main_office']);
             $targetOutlets = $targetOutlets->concat($allBranches)->unique('id')->values();
         }
+
+        $todayStatus = $this->attendance->todayStatus($user);
+        $isOnLeave = $todayStatus !== null && $todayStatus->isNonWorkingLeave();
 
         $todayEvents = GeofenceEvent::query()
             ->with('outlet:id,name,code,type,is_main_office')
@@ -61,7 +64,10 @@ class AutoGeofenceService
         return [
             'work_date' => $workDate,
             'is_working_session' => $isWorkingSession,
+            'is_on_leave' => $isOnLeave,
             'has_checked_in_hsm' => $todayAtt !== null && $todayAtt->hasCheckedIn(),
+            'native_sync_token' => ($user->isFreelancer() && $user->is_active) ? $user->ensureNativeSyncToken() : null,
+            'native_sync_url' => url('/api/native/location-sync'),
             'dwell_threshold_seconds' => $this->geo->dwellThresholdSeconds(),
             'exit_buffer_meters' => $this->geo->exitBufferMeters(),
             'max_gps_accuracy_meters' => $this->geo->maxAccuracyMeters(),
@@ -194,12 +200,23 @@ class AutoGeofenceService
     }
 
     /**
+     * Evaluasi urutan titik GPS dari Background Foreground Service APK Android.
+     * Tetap melacak pergerakan kurir aktif (kecuali status Cuti/Sakit/Izin) meskipun belum ada import tugas Excel atau presensi HSM.
+     *
+     * @param  array<int, array{latitude: float|int, longitude: float|int, accuracy?: float|int|null, recorded_at?: string|null, is_offline_queued?: bool}>  $pings
+     */
+    public function evaluateNativePingStream(User $user, array $pings): array
+    {
+        return $this->evaluatePingStream($user, $pings, requireWorkContext: false);
+    }
+
+    /**
      * Evaluasi urutan titik GPS mentah (stream/ping) untuk mendeteksi keluar kantor, dwell masuk gerai, dan keluar gerai.
      * Digunakan baik oleh simulasi QA maupun fallback heartbeat perangkat.
      *
      * @param  array<int, array{latitude: float|int, longitude: float|int, accuracy?: float|int|null, recorded_at?: string|null, is_offline_queued?: bool}>  $pings
      */
-    public function evaluatePingStream(User $user, array $pings): array
+    public function evaluatePingStream(User $user, array $pings, bool $requireWorkContext = true): array
     {
         $generatedEvents = [];
         $skippedReasons = [];
@@ -210,14 +227,20 @@ class AutoGeofenceService
 
         $office = Outlet::mainOffice();
         $branches = Outlet::active()->branches()->get();
+        $nativeMode = ! $requireWorkContext;
+        $maxAcc = $nativeMode ? max(80.0, $this->geo->maxAccuracyMeters()) : $this->geo->maxAccuracyMeters();
 
         foreach ($pings as $ping) {
             $lat = (float) ($ping['latitude'] ?? 0);
             $lng = (float) ($ping['longitude'] ?? 0);
             $acc = isset($ping['accuracy']) ? (float) $ping['accuracy'] : null;
 
-            [$accOk, ] = $this->geo->validateHardwareAccuracy($acc);
-            if (! $accOk) {
+            if ($lat == 0.0 && $lng == 0.0) {
+                $skippedReasons[] = 'invalid_coordinates';
+                continue;
+            }
+
+            if ($acc === null || $acc <= 0 || $acc > $maxAcc) {
                 $skippedReasons[] = 'poor_accuracy';
                 continue;
             }
@@ -227,14 +250,24 @@ class AutoGeofenceService
                 : now();
             $workDate = $recordedAt->toDateString();
 
-            if (! $this->hasActiveWorkContext($user, $workDate)) {
+            if ($requireWorkContext) {
+                if (! $this->hasActiveWorkContext($user, $workDate)) {
+                    $skippedReasons[] = 'inactive_work_session';
+                    continue;
+                }
+            } elseif (! $user->isFreelancer() || ! $user->is_active || $this->isOnLeaveOnDate($user, $workDate)) {
                 $skippedReasons[] = 'inactive_work_session';
                 continue;
             }
 
             $isOffline = (bool) ($ping['is_offline_queued'] ?? false);
-            $user->recordLiveLocation($lat, $lng, $acc);
-            $this->recordLocationBreadcrumb($user, $lat, $lng, $acc, $recordedAt, $isOffline ? 'ping_offline' : 'ping');
+            if (! $user->last_location_at || $recordedAt->gte($user->last_location_at)) {
+                $user->recordLiveLocation($lat, $lng, $acc);
+            }
+            $source = $nativeMode
+                ? ($isOffline ? 'native_offline' : 'native_bg')
+                : ($isOffline ? 'ping_offline' : 'ping');
+            $this->recordLocationBreadcrumb($user, $lat, $lng, $acc, $recordedAt, $source);
 
             // 1. Cek Auto Check-Out Kantor Utama (tepat 1 kali per hari kerja).
             if ($office && $this->geo->isOutsideRadiusWithBuffer($lat, $lng, $office->latitude, $office->longitude, $office->radius_meters, $exitBuffer)) {
@@ -580,8 +613,10 @@ class AutoGeofenceService
         }
 
         if ($accuracy !== null) {
-            [$accOk, ] = $this->geo->validateHardwareAccuracy($accuracy);
-            if (! $accOk) {
+            $maxAllowed = in_array($source, ['native_bg', 'native_offline'], true)
+                ? max(80.0, $this->geo->maxAccuracyMeters())
+                : $this->geo->maxAccuracyMeters();
+            if ($accuracy <= 0 || $accuracy > $maxAllowed) {
                 return null;
             }
         }
@@ -784,6 +819,13 @@ class AutoGeofenceService
             ->whereDate('assigned_date', $workDate)
             ->notCancelled()
             ->exists();
+    }
+
+    protected function isOnLeaveOnDate(User $user, string $workDate): bool
+    {
+        $att = app(HsmAttendanceBridgeService::class)->forUserOnDate($user, $workDate, onlyCheckedIn: false);
+
+        return $att !== null && $att->isNonWorkingLeave();
     }
 
     /**

@@ -15,8 +15,15 @@
 <body>
   <div class="box">
     <h1>Koneksi Internet Belum Tersambung</h1>
-    <p>Pastikan data seluler atau Wi-Fi aktif pada perangkat Anda, lalu tekan tombol di bawah untuk memuat ulang aplikasi D&amp;P PT. HSM.</p>
+    <p>Layanan GPS latar belakang tetap aktif menyimpan lokasi Anda secara offline dan akan mengirimkannya otomatis saat sinyal pulih.</p>
     <button type="button" onclick="window.location.href='https://kurir.tikismd.id'">Coba Sambungkan Ulang</button>
   </div>
+  <script>
+    setTimeout(function () {
+      if (navigator.onLine) {
+        window.location.href = 'https://kurir.tikismd.id';
+      }
+    }, 4500);
+  </script>
 </body>
 </html>

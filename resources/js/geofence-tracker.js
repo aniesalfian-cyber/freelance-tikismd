@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
+const HsmNativeTracker = registerPlugin('HsmNativeTracker');
 const BackgroundGeolocation = registerPlugin('BackgroundGeolocation');
 
 const DB_NAME = 'hsm_geofence_db';
@@ -16,6 +17,14 @@ function isNativeAndroidPlatform() {
             Capacitor?.isNativePlatform?.() &&
             Capacitor.getPlatform?.() === 'android'
         );
+    } catch (_) {
+        return false;
+    }
+}
+
+function hasHsmNativePlugin() {
+    try {
+        return Boolean(isNativeAndroidPlatform() && Capacitor?.isPluginAvailable?.('HsmNativeTracker'));
     } catch (_) {
         return false;
     }
@@ -124,7 +133,10 @@ export function createGeofenceTracker() {
         visitState: null,
         watchId: null,
         nativeWatcherId: null,
+        nativeLocationListenerAttached: false,
+        nativeRetryCount: 0,
         dwellIntervalId: null,
+        configRefreshIntervalId: null,
         wakeLockSentinel: null,
         lastValidFix: null,
         lastBreadcrumbFix: null,
@@ -133,7 +145,14 @@ export function createGeofenceTracker() {
         state: {
             permission: 'prompt',
             trackingMode: isNativeAndroidPlatform() ? 'capacitor-bg' : 'web-pwa',
+            hasNativeServicePlugin: hasHsmNativePlugin(),
+            isLegacyApk: isNativeAndroidPlatform() && !hasHsmNativePlugin(),
+            hasFineLocation: false,
+            hasBackgroundLocation: false,
+            hasNotificationPermission: true,
+            batteryOptimizationIgnored: true,
             nativeWatcherActive: false,
+            nativeLastSyncAt: '',
             mockGpsDetected: false,
             gpsActive: false,
             accuracy: null,
@@ -168,10 +187,17 @@ export function createGeofenceTracker() {
             this.flushQueue();
 
             this.dwellIntervalId = window.setInterval(() => {
-                if (this.lastValidFix) {
+                if (this.lastValidFix && !hasHsmNativePlugin()) {
                     this.evaluateDwellTimers(Date.now());
                 }
             }, 5000);
+
+            this.configRefreshIntervalId = window.setInterval(() => {
+                this.fetchConfig();
+                if (hasHsmNativePlugin()) {
+                    this.refreshNativeStatus();
+                }
+            }, 120000);
 
             window.addEventListener('online', () => {
                 this.fetchConfig();
@@ -182,6 +208,7 @@ export function createGeofenceTracker() {
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
                     this.acquireWakeLock();
+                    this.fetchConfig();
                     this.triggerImmediateFix();
                     this.flushQueue();
                 }
@@ -192,11 +219,19 @@ export function createGeofenceTracker() {
                 this.flushQueue();
             });
 
+            document.addEventListener('submit', (ev) => {
+                const form = ev.target;
+                if (form instanceof HTMLFormElement && /\/logout\b/.test(form.action || '')) {
+                    this.stopAllTracking();
+                }
+            });
+
             if (isNativeAndroidPlatform()) {
                 try {
                     CapApp.addListener('appStateChange', ({ isActive }) => {
                         if (isActive) {
                             this.fetchConfig().then(() => this.syncNativeWatcherSession());
+                            this.refreshNativeStatus();
                             this.flushQueue();
                         }
                     });
@@ -301,8 +336,101 @@ export function createGeofenceTracker() {
             }
         },
 
+        applyNativeStatus(st) {
+            if (!st) return;
+            this.state.hasNativeServicePlugin = true;
+            this.state.isLegacyApk = false;
+            this.state.hasFineLocation = Boolean(st.hasFineLocation);
+            this.state.hasBackgroundLocation = Boolean(st.hasBackgroundLocation);
+            this.state.hasNotificationPermission = Boolean(st.hasNotificationPermission);
+            this.state.batteryOptimizationIgnored = Boolean(st.batteryOptimizationIgnored);
+            this.state.nativeWatcherActive = Boolean(st.serviceRunning);
+            this.state.nativeLastSyncAt = st.lastSyncAt || '';
+            this.state.mockGpsDetected = Boolean(st.mockGpsDetected);
+            if (!st.hasFineLocation) {
+                this.state.permission = 'denied';
+            } else {
+                this.state.permission = 'granted';
+            }
+            if (st.serviceRunning) {
+                this.state.gpsActive = true;
+            }
+            if (st.lastAccuracy > 0) {
+                this.state.accuracy = st.lastAccuracy;
+            }
+            if (typeof st.pendingCount === 'number') {
+                this.state.pendingQueueCount = st.pendingCount;
+            }
+            this.broadcast();
+        },
+
+        async refreshNativeStatus() {
+            if (!hasHsmNativePlugin()) return;
+            try {
+                const st = await HsmNativeTracker.getStatus();
+                this.applyNativeStatus(st);
+            } catch (_) {}
+        },
+
+        async attachNativeLocationListener() {
+            if (!hasHsmNativePlugin() || this.nativeLocationListenerAttached) return;
+            this.nativeLocationListenerAttached = true;
+            try {
+                await HsmNativeTracker.addListener('locationUpdate', (loc) => {
+                    if (!loc) return;
+                    if (loc.simulated) {
+                        this.state.mockGpsDetected = true;
+                        this.broadcast();
+                        return;
+                    }
+                    this.state.mockGpsDetected = false;
+                    this.state.permission = 'granted';
+                    this.state.gpsActive = true;
+                    this.state.nativeWatcherActive = true;
+                    this.state.accuracy = Math.round(loc.accuracy || 0);
+                    this.state.lastFixTime = new Date(loc.time || Date.now()).toTimeString().slice(0, 8);
+                    if (typeof loc.pendingCount === 'number') {
+                        this.state.pendingQueueCount = loc.pendingCount;
+                    }
+                    if (loc.lastSyncAt) {
+                        this.state.nativeLastSyncAt = loc.lastSyncAt;
+                    }
+                    if (loc.latitude && loc.longitude) {
+                        window.__hsmLatestCoords = {
+                            lat: loc.latitude,
+                            lng: loc.longitude,
+                            acc: loc.accuracy ?? 15,
+                        };
+                    }
+                    this.broadcast();
+                });
+            } catch (_) {
+                this.nativeLocationListenerAttached = false;
+            }
+        },
+
         async syncNativeWatcherSession() {
             if (!isNativeAndroidPlatform()) return;
+
+            if (hasHsmNativePlugin()) {
+                await this.attachNativeLocationListener();
+                const token = this.config?.native_sync_token || '';
+                const apiUrl = this.config?.native_sync_url || `${window.location.origin}/api/native/location-sync`;
+                const shouldRun = Boolean(token && !this.config?.is_on_leave);
+                try {
+                    const st = await HsmNativeTracker.configureAndStart({
+                        apiUrl,
+                        syncToken: token,
+                        active: shouldRun,
+                    });
+                    this.applyNativeStatus(st);
+                } catch (_) {
+                    this.state.nativeWatcherActive = false;
+                    this.broadcast();
+                }
+                return;
+            }
+
             const shouldRun = !this.config || Boolean(this.config.is_working_session);
             if (shouldRun && this.nativeWatcherId === null) {
                 await this.startNativeBackgroundWatcher();
@@ -312,7 +440,7 @@ export function createGeofenceTracker() {
         },
 
         async startNativeBackgroundWatcher() {
-            if (!isNativeAndroidPlatform() || this.nativeWatcherId !== null) return;
+            if (!isNativeAndroidPlatform() || hasHsmNativePlugin() || this.nativeWatcherId !== null) return;
             try {
                 this.nativeWatcherId = await BackgroundGeolocation.addWatcher(
                     {
@@ -320,7 +448,7 @@ export function createGeofenceTracker() {
                         backgroundMessage: 'Mencatat rute jalan dan kunjungan gerai otomatis. Jangan tutup paksa aplikasi saat jam kerja.',
                         requestPermissions: true,
                         stale: false,
-                        distanceFilter: 15,
+                        distanceFilter: 10,
                     },
                     (location, error) => {
                         if (error) {
@@ -350,16 +478,31 @@ export function createGeofenceTracker() {
                         });
                     }
                 );
+                this.nativeRetryCount = 0;
                 this.state.nativeWatcherActive = true;
                 this.broadcast();
             } catch (_) {
+                this.nativeWatcherId = null;
                 this.state.nativeWatcherActive = false;
                 this.broadcast();
+                // Retry jika Android service masih proses bind saat startup.
+                if (this.nativeRetryCount < 5) {
+                    this.nativeRetryCount += 1;
+                    setTimeout(() => this.startNativeBackgroundWatcher(), 2500);
+                }
             }
         },
 
         async stopNativeBackgroundWatcher() {
-            if (!isNativeAndroidPlatform() || this.nativeWatcherId === null) return;
+            if (!isNativeAndroidPlatform()) return;
+            if (hasHsmNativePlugin()) {
+                try {
+                    const st = await HsmNativeTracker.stop();
+                    this.applyNativeStatus(st);
+                } catch (_) {}
+                return;
+            }
+            if (this.nativeWatcherId === null) return;
             const id = this.nativeWatcherId;
             this.nativeWatcherId = null;
             this.state.nativeWatcherActive = false;
@@ -369,10 +512,46 @@ export function createGeofenceTracker() {
             this.broadcast();
         },
 
+        async stopAllTracking() {
+            await this.stopNativeBackgroundWatcher();
+        },
+
+        async requestNativeBackgroundLocation() {
+            if (!hasHsmNativePlugin()) {
+                return this.openNativeLocationSettings();
+            }
+            try {
+                const st = await HsmNativeTracker.requestBackgroundLocation();
+                this.applyNativeStatus(st);
+            } catch (_) {}
+        },
+
+        async requestIgnoreBatteryOptimization() {
+            if (!hasHsmNativePlugin()) return;
+            try {
+                const st = await HsmNativeTracker.requestIgnoreBatteryOptimization();
+                this.applyNativeStatus(st);
+            } catch (_) {}
+        },
+
+        async flushNativeNow() {
+            if (hasHsmNativePlugin()) {
+                try {
+                    const st = await HsmNativeTracker.flushNow();
+                    this.applyNativeStatus(st);
+                } catch (_) {}
+            }
+            await this.flushQueue();
+        },
+
         async openNativeLocationSettings() {
             if (!isNativeAndroidPlatform()) return;
             try {
-                await BackgroundGeolocation.openSettings();
+                if (hasHsmNativePlugin()) {
+                    await HsmNativeTracker.openAppSettings();
+                } else {
+                    await BackgroundGeolocation.openSettings();
+                }
             } catch (_) {}
         },
 

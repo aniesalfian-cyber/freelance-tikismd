@@ -139,7 +139,7 @@ class CourierMonitoringService
             $hasLiveToday = $isToday && $courier->last_latitude && $courier->last_longitude && $courier->last_location_at?->isToday();
             $isActiveOnDate = $hasCheckedIn || $userEvents->isNotEmpty() || $userLogs->isNotEmpty() || $userTasks->isNotEmpty() || $hasLiveToday;
 
-            if ($hasCheckedIn || $userEvents->isNotEmpty() || $userLogs->isNotEmpty()) {
+            if ($hasCheckedIn || $userEvents->isNotEmpty() || $userLogs->isNotEmpty() || $hasLiveToday) {
                 $workingCount++;
             }
 
@@ -836,7 +836,10 @@ class CourierMonitoringService
 
         $isAtOutletNow = $latestCheckin !== null && ! $hasClosedLatest;
 
-        if ($leaveAtt && ! $att) {
+        $hasLiveToday = $isToday && $courier->last_latitude && $courier->last_longitude && $courier->last_location_at?->isToday();
+        $hasActivityLogs = $logs->isNotEmpty() || ! empty($routePoints);
+
+        if ($leaveAtt && ! $att && ! $hasLiveToday && $logs->isEmpty()) {
             return [null, null, '-', 'Status HSM: '.$leaveAtt->statusLabel(), false];
         }
 
@@ -845,9 +848,11 @@ class CourierMonitoringService
         } elseif ($departedAt !== null) {
             $status = $att?->check_out_at
                 ? 'Selesai Bertugas (Pulang '.$att->check_out_at->format('H:i').')'
-                : 'Dalam Perjalanan Lapangan';
+                : (($att && $att->hasCheckedIn()) ? 'Dalam Perjalanan Lapangan' : 'Aktif di Lapangan (GPS)');
         } elseif ($att && $att->hasCheckedIn()) {
             $status = 'Siap di Kantor (Belum Keluar Radius)';
+        } elseif ($hasLiveToday || $hasActivityLogs) {
+            $status = 'Aktif GPS Sekitar Kantor';
         } else {
             return [null, null, '-', 'Belum Presensi Masuk', false];
         }

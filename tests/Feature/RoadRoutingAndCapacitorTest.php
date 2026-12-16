@@ -197,4 +197,105 @@ class RoadRoutingAndCapacitorTest extends TestCase
         $this->assertNotNull($row);
         $this->assertTrue(collect($row['route_points'])->contains(fn (array $pt) => ($pt['kind'] ?? '') === 'road'));
     }
+
+    public function test_native_apk_location_sync_tracks_unscheduled_courier_triggers_geofence_and_shows_on_monitoring(): void
+    {
+        $hrd = User::where('role', User::ROLE_HRD)->firstOrFail();
+        $pickupCourier = User::where('role', User::ROLE_FREELANCER)
+            ->where('specialization', User::DIVISION_R2_PICKUP_CORP)
+            ->firstOrFail();
+
+        $office = Outlet::mainOffice();
+        $gerai = Outlet::active()->branches()->firstOrFail();
+
+        // Kurir test belum punya tugas maupun presensi HSM, namun membuka APK untuk mendapatkan native_sync_token.
+        $cfgRes = $this->actingAs($pickupCourier)->getJson('/pwa/geofence/config')->assertOk();
+        $token = $cfgRes->json('config.native_sync_token');
+        $this->assertNotEmpty($token);
+
+        // Token salah wajib ditolak 401
+        $this->postJson('/api/native/location-sync', [
+            'pings' => [['latitude' => $office->latitude, 'longitude' => $office->longitude, 'accuracy' => 10]],
+        ], ['Authorization' => 'Bearer invalid-token'])->assertUnauthorized();
+
+        $t0 = today()->setTime(8, 10, 0);
+
+        // Simulasi stream GPS latar belakang dari Android Foreground Service:
+        // 1. Keluar radius kantor -> 2. Masuk & diam 60 detik di gerai (akurasi 65m dalam kanopi tetap diterima mode native) -> 3. Keluar gerai.
+        $syncRes = $this->postJson('/api/native/location-sync', [
+            'pings' => [
+                [
+                    'latitude' => $office->latitude + 0.0050,
+                    'longitude' => $office->longitude + 0.0020,
+                    'accuracy' => 15,
+                    'recorded_at' => $t0->toIso8601String(),
+                ],
+                [
+                    'latitude' => $gerai->latitude,
+                    'longitude' => $gerai->longitude,
+                    'accuracy' => 65,
+                    'recorded_at' => $t0->copy()->addMinutes(10)->toIso8601String(),
+                ],
+                [
+                    'latitude' => $gerai->latitude + 0.00004,
+                    'longitude' => $gerai->longitude,
+                    'accuracy' => 18,
+                    'recorded_at' => $t0->copy()->addMinutes(11)->toIso8601String(),
+                ],
+                [
+                    'latitude' => $gerai->latitude + 0.0040,
+                    'longitude' => $gerai->longitude + 0.0030,
+                    'accuracy' => 14,
+                    'recorded_at' => $t0->copy()->addMinutes(15)->toIso8601String(),
+                ],
+                // Ping dengan akurasi buruk 180m wajib ditolak
+                [
+                    'latitude' => $gerai->latitude + 0.0100,
+                    'longitude' => $gerai->longitude + 0.0100,
+                    'accuracy' => 180,
+                    'recorded_at' => $t0->copy()->addMinutes(16)->toIso8601String(),
+                ],
+            ],
+        ], ['Authorization' => 'Bearer '.$token]);
+
+        $syncRes->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('summary.generated_count', 3)
+            ->assertJsonPath('summary.skipped_reasons.0', 'poor_accuracy');
+
+        $this->assertSame(1, GeofenceEvent::where('user_id', $pickupCourier->id)->where('event_type', GeofenceEvent::TYPE_OFFICE_CHECKOUT)->count());
+        $this->assertSame(1, GeofenceEvent::where('user_id', $pickupCourier->id)->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKIN)->count());
+        $this->assertSame(1, GeofenceEvent::where('user_id', $pickupCourier->id)->where('event_type', GeofenceEvent::TYPE_LOCATION_CHECKOUT)->count());
+        $this->assertGreaterThanOrEqual(2, CourierLocationLog::where('user_id', $pickupCourier->id)->where('source', 'native_bg')->count());
+
+        // Halaman Monitoring Pickup wajib menampilkan kurir tersebut lengkap dengan koordinat, status, rute & kunjungan
+        $monRes = $this->actingAs($hrd)->getJson('/hrd/monitoring/pickup/data?date='.today()->toDateString())->assertOk();
+        $row = collect($monRes->json('data.couriers'))->firstWhere('id', $pickupCourier->id);
+        $this->assertNotNull($row);
+        $this->assertNotNull($row['lat']);
+        $this->assertNotNull($row['lng']);
+        $this->assertTrue($row['has_departed_office']);
+        $this->assertSame(1, $row['visits_count']);
+        $this->assertGreaterThanOrEqual(2, count($row['route_points']));
+    }
+
+    public function test_native_location_sync_skips_tracking_when_courier_is_on_hsm_leave(): void
+    {
+        $courier = User::where('role', User::ROLE_FREELANCER)->firstOrFail();
+        $office = Outlet::mainOffice();
+        $this->seedHsmLeave($courier, 'LEAVE', 'Cuti Tahunan');
+        $token = $courier->ensureNativeSyncToken();
+
+        $res = $this->postJson('/api/native/location-sync', [
+            'pings' => [[
+                'latitude' => $office->latitude + 0.005,
+                'longitude' => $office->longitude + 0.002,
+                'accuracy' => 10,
+                'recorded_at' => today()->setTime(9, 0, 0)->toIso8601String(),
+            ]],
+        ], ['Authorization' => 'Bearer '.$token]);
+
+        $res->assertOk()->assertJsonPath('summary.skipped_reasons.0', 'inactive_work_session');
+        $this->assertSame(0, CourierLocationLog::where('user_id', $courier->id)->count());
+    }
 }

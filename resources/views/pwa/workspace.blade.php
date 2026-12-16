@@ -109,6 +109,37 @@
             </div>
         </template>
 
+        <template x-if="geoState.isLegacyApk">
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-2">
+                <div class="font-bold">Pembaruan APK Android (v1.1.0) Tersedia</div>
+                <p>Pasang APK terbaru agar layanan GPS latar belakang mengirim rute langsung ke server meskipun layar HP mati atau aplikasi diminimize.</p>
+                <a href="/downloads/dp-hsm-kurir.apk" download class="btn btn-primary btn-sm min-h-11 w-full">
+                    Unduh APK v1.1.0 Terbaru
+                </a>
+            </div>
+        </template>
+
+        <template x-if="geoState.hasNativeServicePlugin && (!geoState.hasBackgroundLocation || !geoState.batteryOptimizationIgnored) && geoState.permission !== 'denied'">
+            <div class="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-2">
+                <div class="font-bold">Lengkapi Izin Pelacakan Latar Belakang APK</div>
+                <p>Agar auto check-in/out gerai dan rute peta tetap berjalan saat layar HP mati:</p>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <template x-if="!geoState.hasBackgroundLocation">
+                        <button type="button" @click="window.HsmGeofenceTracker && window.HsmGeofenceTracker.requestNativeBackgroundLocation()"
+                                class="btn btn-primary btn-sm min-h-11 flex-1">
+                            Pilih Izin Lokasi "Sepanjang Waktu"
+                        </button>
+                    </template>
+                    <template x-if="!geoState.batteryOptimizationIgnored">
+                        <button type="button" @click="window.HsmGeofenceTracker && window.HsmGeofenceTracker.requestIgnoreBatteryOptimization()"
+                                class="btn btn-ghost btn-sm min-h-11 flex-1">
+                            Bebaskan Penghemat Baterai
+                        </button>
+                    </template>
+                </div>
+            </div>
+        </template>
+
         <template x-if="geoState.activeDwellLabel">
             <div class="px-3 py-2 rounded-xl bg-orange-50 border border-orange-300 text-orange-950 text-xs font-bold flex items-center gap-2">
                 <x-icon name="pin" class="w-4 h-4 text-orange-600 flex-none" />

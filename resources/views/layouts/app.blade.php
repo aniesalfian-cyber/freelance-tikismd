@@ -45,7 +45,14 @@
     geoState: {
         permission: 'prompt',
         trackingMode: window.Capacitor?.isNativePlatform?.() ? 'capacitor-bg' : 'web-pwa',
+        hasNativeServicePlugin: Boolean(window.Capacitor?.isPluginAvailable?.('HsmNativeTracker')),
+        isLegacyApk: Boolean(window.Capacitor?.isNativePlatform?.() && !window.Capacitor?.isPluginAvailable?.('HsmNativeTracker')),
+        hasFineLocation: false,
+        hasBackgroundLocation: false,
+        hasNotificationPermission: true,
+        batteryOptimizationIgnored: true,
         nativeWatcherActive: false,
+        nativeLastSyncAt: '',
         mockGpsDetected: false,
         gpsActive: false,
         accuracy: null,
@@ -114,9 +121,13 @@
             if (!res.ok) return;
             const data = await res.json();
             if (data.ok) {
+                const prevWorking = this.isWorking;
                 this.isWorking = data.is_working;
                 this.unreadCount = data.unread_count;
                 this.notifications = data.notifications || [];
+                if (prevWorking !== data.is_working && window.HsmGeofenceTracker) {
+                    window.HsmGeofenceTracker.fetchConfig();
+                }
                 if (data.location_saved) {
                     this.gpsActive = true;
                     this.lastGpsTime = data.last_location_at || '';

@@ -87,7 +87,7 @@ class User extends Authenticatable
         'last_latitude', 'last_longitude', 'last_accuracy_meters', 'last_location_at',
     ];
 
-    protected $hidden = ['password', 'pin', 'remember_token'];
+    protected $hidden = ['password', 'pin', 'remember_token', 'native_sync_token'];
 
     protected function casts(): array
     {
@@ -158,6 +158,33 @@ class User extends Authenticatable
             'last_accuracy_meters' => $accuracy !== null ? (int) round($accuracy) : null,
             'last_location_at' => now(),
         ])->saveQuietly();
+    }
+
+    /** Token persisten khusus sinkronisasi GPS native APK Android (independen dari sesi browser). */
+    public function ensureNativeSyncToken(): string
+    {
+        if (! empty($this->native_sync_token)) {
+            return (string) $this->native_sync_token;
+        }
+
+        $token = bin2hex(random_bytes(32));
+        $this->forceFill(['native_sync_token' => $token])->saveQuietly();
+
+        return $token;
+    }
+
+    public static function findByNativeSyncToken(?string $token): ?self
+    {
+        $clean = trim((string) $token);
+        if ($clean === '') {
+            return null;
+        }
+
+        return static::query()
+            ->where('native_sync_token', $clean)
+            ->where('role', self::ROLE_FREELANCER)
+            ->where('is_active', true)
+            ->first();
     }
 
     // ---- Scopes ----
