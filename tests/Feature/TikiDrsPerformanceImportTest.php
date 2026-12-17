@@ -115,6 +115,23 @@ class TikiDrsPerformanceImportTest extends TestCase
         @unlink($xlsxPath2);
     }
 
+    public function test_freelancer_detail_and_kpi_page_renders_without_error(): void
+    {
+        $hrd = User::where('role', User::ROLE_HRD)->firstOrFail();
+        $freelancer = User::where('role', User::ROLE_FREELANCER)->firstOrFail();
+
+        $this->actingAs($hrd)
+            ->get(route('hrd.freelancers.index'))
+            ->assertOk()
+            ->assertSee('Detail & KPI', false);
+
+        $this->actingAs($hrd)
+            ->get(route('hrd.freelancers.show', $freelancer))
+            ->assertOk()
+            ->assertSee($freelancer->name)
+            ->assertSee('Total Tugas Selesai');
+    }
+
     protected function createSampleTikiDrsWorkbook(): string
     {
         $spreadsheet = new Spreadsheet();

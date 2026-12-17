@@ -22,7 +22,7 @@
         <dl class="space-y-2 text-xs">
             <div class="flex justify-between"><dt class="text-slate-400">NIK:</dt><dd class="font-mono text-white">{{ $freelancer->nik }}</dd></div>
             <div class="flex justify-between"><dt class="text-slate-400">WhatsApp:</dt><dd class="text-white">{{ $freelancer->phone }}</dd></div>
-            <div class="flex justify-between"><dt class="text-slate-400">Total Tugas Selesai:</dt><dd class="font-bold text-emerald-400">{{ $taskStats['done'] }} / {{ $taskStats['total'] }}</dd></div>
+            <div class="flex justify-between"><dt class="text-slate-400">Total Tugas Selesai:</dt><dd class="font-bold text-emerald-400">{{ $taskStats['done'] ?? $taskStats['completed'] ?? 0 }} / {{ $taskStats['total'] ?? 0 }}</dd></div>
         </dl>
 
         <div class="flex flex-wrap gap-2 pt-2">

@@ -62,6 +62,8 @@ class FreelancerController extends Controller
 
         $logs = PerformanceLog::where('user_id', $freelancer->id)->where('evaluation_date', '>=', today()->subDays(29))->orderBy('evaluation_date')->get();
 
+        $completedCount = TaskAssignment::where('user_id', $freelancer->id)->where('status', TaskAssignment::STATUS_COMPLETED)->count();
+
         return view('hrd.freelancers.show', [
             'freelancer' => $freelancer,
             'logs' => $logs,
@@ -70,7 +72,8 @@ class FreelancerController extends Controller
             'attendances' => $attendanceBridge->historyForUser($freelancer, 10),
             'taskStats' => [
                 'total' => TaskAssignment::where('user_id', $freelancer->id)->count(),
-                'completed' => TaskAssignment::where('user_id', $freelancer->id)->where('status', TaskAssignment::STATUS_COMPLETED)->count(),
+                'done' => $completedCount,
+                'completed' => $completedCount,
                 'ontime' => TaskAssignment::where('user_id', $freelancer->id)->where('status', TaskAssignment::STATUS_COMPLETED)->where('is_location_valid', true)->count(),
             ],
             'divisions' => User::DIVISIONS,
