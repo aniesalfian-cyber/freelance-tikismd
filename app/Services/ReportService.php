@@ -16,7 +16,6 @@ class ReportService
     public function __construct(protected HsmAttendanceBridgeService $attendanceBridge) {}
     public const TYPES = [
         'performa' => 'Laporan Evaluasi Performa Karyawan',
-        'delivery_tiki' => 'Laporan Performa Kurir Delivery (DRS TIKI)',
         'tugas' => 'Laporan Rincian Penugasan & Pengerjaan Tugas',
         'presensi' => 'Laporan Rekapitulasi Presensi Karyawan',
     ];
@@ -44,7 +43,6 @@ class ReportService
         ];
 
         $data = match ($type) {
-            'delivery_tiki' => $this->deliveryTikiReport($filters),
             'tugas' => $this->tasksReport($filters),
             'presensi' => $this->attendanceReport($filters),
             default => $this->performanceReport($filters),
@@ -183,70 +181,6 @@ class ReportService
                 ['label' => 'Pelanggaran Lokasi', 'value' => $locBad.' kasus'],
             ],
             'notes' => $notes,
-        ];
-    }
-
-    // --------------------------------------------------------- delivery tiki
-
-    protected function deliveryTikiReport(array $f): array
-    {
-        $tikiData = app(TikiDrsService::class)->buildPerformanceSummary([
-            'from' => $f['from'],
-            'to' => $f['to'],
-            'user_id' => $f['user_id'] ?? null,
-        ]);
-
-        $leaderboard = collect($tikiData['leaderboard'] ?? []);
-        if (! empty($f['grade'])) {
-            $leaderboard = $leaderboard->where('grade', $f['grade'])->values();
-        }
-
-        $rows = $leaderboard->values()->map(fn (array $r, $i) => [
-            'no' => $i + 1,
-            'courier' => $r['display_name'],
-            'tiki_code' => $r['tiki_courier_code'],
-            'drs_count' => $r['drs_count'].' DRS ('.$r['active_days'].' hr)',
-            'total_resi' => $r['total_resi'],
-            'pod' => $r['pod_count'],
-            'dex' => $r['dex_count'],
-            'success_rate' => number_format($r['success_rate'], 1).'%',
-            'weight' => number_format($r['total_actual_weight'], 1).' / '.number_format($r['total_chargeable_weight'], 1).' kg',
-            'cod_dfod' => 'Rp '.number_format($r['total_cod_value'] + $r['total_dfod_value'], 0, ',', '.'),
-            'speed' => $r['pod_per_hour'] > 0 ? $r['pod_per_hour'].' resi/jam' : '-',
-            'grade' => $r['grade'],
-        ]);
-
-        $s = $tikiData['summary'];
-
-        return [
-            'columns' => [
-                ['key' => 'no', 'label' => 'No', 'align' => 'center', 'width' => '4%'],
-                ['key' => 'courier', 'label' => 'Nama Kurir', 'align' => 'left'],
-                ['key' => 'tiki_code', 'label' => 'Kode TIKI', 'align' => 'center'],
-                ['key' => 'drs_count', 'label' => 'Jumlah DRS', 'align' => 'center'],
-                ['key' => 'total_resi', 'label' => 'Total Resi', 'align' => 'center'],
-                ['key' => 'pod', 'label' => 'POD', 'align' => 'center'],
-                ['key' => 'dex', 'label' => 'DEX', 'align' => 'center'],
-                ['key' => 'success_rate', 'label' => 'Rasio POD', 'align' => 'center'],
-                ['key' => 'weight', 'label' => 'Berat (Act/Chg)', 'align' => 'right'],
-                ['key' => 'cod_dfod', 'label' => 'COD / DFOD', 'align' => 'right'],
-                ['key' => 'speed', 'label' => 'Kecepatan Antar', 'align' => 'center'],
-                ['key' => 'grade', 'label' => 'Grade', 'align' => 'center'],
-            ],
-            'rows' => $rows->all(),
-            'summary' => [
-                ['label' => 'Total DRS Diimpor', 'value' => (string) $s['total_drs']],
-                ['label' => 'Kurir Terukur', 'value' => $s['total_couriers'].' orang'],
-                ['label' => 'Total Resi / AWB', 'value' => number_format($s['total_resi'], 0, ',', '.')],
-                ['label' => 'Berhasil (POD)', 'value' => number_format($s['total_pod'], 0, ',', '.')],
-                ['label' => 'Exception (DEX)', 'value' => number_format($s['total_dex'], 0, ',', '.')],
-                ['label' => 'Rata-rata Keberhasilan', 'value' => number_format($s['success_rate'], 1).'%'],
-            ],
-            'notes' => [
-                $rows->isEmpty()
-                    ? 'Belum ada data export aplikasi TIKI (DRS) pada rentang tanggal ini.'
-                    : "Data bersumber langsung dari hasil export DRS aplikasi TIKI. Total {$s['total_pod']} resi berhasil terkirim (POD) dari {$s['total_resi']} resi ({$s['success_rate']}%).",
-            ],
         ];
     }
 

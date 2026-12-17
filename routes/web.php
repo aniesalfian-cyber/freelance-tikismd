@@ -98,6 +98,9 @@ Route::middleware('auth')->group(function () {
         Route::get('tasks', [Hrd\TaskAssignmentController::class, 'index'])->name('tasks.index');
         Route::get('attendances', [Hrd\AttendanceController::class, 'index'])->name('attendances.index');
         Route::get('performance', [Hrd\PerformanceController::class, 'index'])->name('performance.index');
+        Route::get('tiki-performance', [Hrd\TikiDeliveryPerformanceController::class, 'index'])->name('tiki-performance.index');
+        Route::get('tiki-performance/pdf', [Hrd\TikiDeliveryPerformanceController::class, 'pdf'])->name('tiki-performance.pdf');
+        Route::get('tiki-performance/{batch}', [Hrd\TikiDeliveryPerformanceController::class, 'show'])->whereNumber('batch')->name('tiki-performance.show');
     });
 
     // ------------------------------------- Data master & operasional: kelola
@@ -136,18 +139,14 @@ Route::middleware('auth')->group(function () {
 
         Route::post('attendances', [Hrd\AttendanceController::class, 'store'])->name('attendances.store');
         Route::post('performance/recalculate', [Hrd\PerformanceController::class, 'recalculate'])->name('performance.recalculate');
-
-        Route::post('tiki-drs/import', [Hrd\TikiDrsController::class, 'import'])->name('tiki-drs.import');
-        Route::post('tiki-drs/{drsImport}/link-courier', [Hrd\TikiDrsController::class, 'linkCourier'])->name('tiki-drs.link-courier');
-        Route::delete('tiki-drs/{drsImport}', [Hrd\TikiDrsController::class, 'destroy'])->name('tiki-drs.destroy');
+        Route::post('tiki-performance/import', [Hrd\TikiDeliveryPerformanceController::class, 'import'])->name('tiki-performance.import');
+        Route::post('tiki-performance/{batch}/bind-courier', [Hrd\TikiDeliveryPerformanceController::class, 'bindCourier'])->whereNumber('batch')->name('tiki-performance.bind-courier');
+        Route::delete('tiki-performance/{batch}', [Hrd\TikiDeliveryPerformanceController::class, 'destroy'])->whereNumber('batch')->name('tiki-performance.destroy');
     });
 
-    // Detail tugas & Laporan TIKI DRS (baca) untuk SuperAdmin, HRD, dan Owner.
+    // Detail tugas (baca) untuk SuperAdmin, HRD, dan Owner.
     Route::middleware('role:superadmin,admin_hrd,owner')->prefix('hrd')->name('hrd.')->group(function () {
         Route::get('tasks/{task}', [Hrd\TaskAssignmentController::class, 'show'])->name('tasks.show');
-        Route::get('tiki-drs', [Hrd\TikiDrsController::class, 'index'])->name('tiki-drs.index');
-        Route::get('tiki-drs/pdf', [Hrd\TikiDrsController::class, 'pdf'])->name('tiki-drs.pdf');
-        Route::get('tiki-drs/{drsImport}', [Hrd\TikiDrsController::class, 'show'])->name('tiki-drs.show');
     });
 
     // ------------------------------------------- Executive dashboard & Laporan

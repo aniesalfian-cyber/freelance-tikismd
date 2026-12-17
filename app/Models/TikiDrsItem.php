@@ -14,8 +14,8 @@ class TikiDrsItem extends Model
     public const CAT_OTHER = 'other';
 
     protected $fillable = [
-        'tiki_drs_import_id',
-        'row_number',
+        'tiki_drs_batch_id',
+        'line_no',
         'sign_rec_no',
         'track_no',
         'product',
@@ -35,7 +35,7 @@ class TikiDrsItem extends Model
     protected function casts(): array
     {
         return [
-            'row_number' => 'integer',
+            'line_no' => 'integer',
             'actual_weight' => 'float',
             'chargeable_weight' => 'float',
             'cod_value' => 'float',
@@ -44,9 +44,25 @@ class TikiDrsItem extends Model
         ];
     }
 
-    public function drsImport(): BelongsTo
+    public function batch(): BelongsTo
     {
-        return $this->belongsTo(TikiDrsImport::class, 'tiki_drs_import_id');
+        return $this->belongsTo(TikiDrsBatch::class, 'tiki_drs_batch_id');
+    }
+
+    public static function categorizeStatus(?string $status): string
+    {
+        $norm = strtoupper(trim((string) $status));
+        if ($norm === '') {
+            return self::CAT_OTHER;
+        }
+        if (str_starts_with($norm, 'POD')) {
+            return self::CAT_POD;
+        }
+        if (str_starts_with($norm, 'DEX')) {
+            return self::CAT_DEX;
+        }
+
+        return self::CAT_OTHER;
     }
 
     public function statusBadge(): string
@@ -56,18 +72,5 @@ class TikiDrsItem extends Model
             self::CAT_DEX => 'badge-danger',
             default => 'badge-warning',
         };
-    }
-
-    public static function categorizeStatus(?string $status): string
-    {
-        $norm = strtoupper(trim((string) $status));
-        if (str_starts_with($norm, 'POD')) {
-            return self::CAT_POD;
-        }
-        if (str_starts_with($norm, 'DEX')) {
-            return self::CAT_DEX;
-        }
-
-        return self::CAT_OTHER;
     }
 }

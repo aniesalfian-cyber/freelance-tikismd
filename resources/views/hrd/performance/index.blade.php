@@ -16,16 +16,22 @@
                 Penyelesaian ({{ round($weights[0]*100) }}%) + Ketepatan SLA ({{ round($weights[1]*100) }}%) + Akurasi Lokasi ({{ round($weights[2]*100) }}%) + Kehadiran ({{ round($weights[3]*100) }}%)
             </div>
         </div>
-        @if(auth()->user()->canManage())
-            <form method="POST" action="{{ route('hrd.performance.recalculate') }}" class="flex items-center gap-2">
-                @csrf
-                <input type="hidden" name="from" value="{{ $from->toDateString() }}">
-                <input type="hidden" name="to" value="{{ $to->toDateString() }}">
-                <button type="submit" class="btn btn-primary btn-sm">
-                    <x-icon name="repeat" class="w-4 h-4" /> Hitung Ulang Skor Periode Ini
-                </button>
-            </form>
-        @endif
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('hrd.tiki-performance.index') }}" class="btn btn-ghost btn-sm min-h-11 px-3 text-xs font-bold border border-slate-300">
+                <x-icon name="file-text" class="w-4 h-4 text-orange-600" />
+                <span>Performa Aplikasi TIKI</span>
+            </a>
+            @if(auth()->user()->canManage())
+                <form method="POST" action="{{ route('hrd.performance.recalculate') }}" class="flex items-center gap-2">
+                    @csrf
+                    <input type="hidden" name="from" value="{{ $from->toDateString() }}">
+                    <input type="hidden" name="to" value="{{ $to->toDateString() }}">
+                    <button type="submit" class="btn btn-primary btn-sm min-h-11">
+                        <x-icon name="repeat" class="w-4 h-4" /> Hitung Ulang Skor Periode Ini
+                    </button>
+                </form>
+            @endif
+        </div>
     </div>
 </div>
 

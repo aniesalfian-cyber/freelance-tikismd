@@ -120,6 +120,11 @@ class User extends Authenticatable
         return $this->hasMany(TaskAssignment::class);
     }
 
+    public function tikiDrsBatches(): HasMany
+    {
+        return $this->hasMany(TikiDrsBatch::class, 'user_id');
+    }
+
     public function attendances(): HasMany
     {
         return $this->hasMany(Attendance::class);
