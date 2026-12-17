@@ -136,11 +136,18 @@ Route::middleware('auth')->group(function () {
 
         Route::post('attendances', [Hrd\AttendanceController::class, 'store'])->name('attendances.store');
         Route::post('performance/recalculate', [Hrd\PerformanceController::class, 'recalculate'])->name('performance.recalculate');
+
+        Route::post('tiki-drs/import', [Hrd\TikiDrsController::class, 'import'])->name('tiki-drs.import');
+        Route::post('tiki-drs/{drsImport}/link-courier', [Hrd\TikiDrsController::class, 'linkCourier'])->name('tiki-drs.link-courier');
+        Route::delete('tiki-drs/{drsImport}', [Hrd\TikiDrsController::class, 'destroy'])->name('tiki-drs.destroy');
     });
 
-    // Detail tugas (baca) untuk SuperAdmin, HRD, dan Owner.
+    // Detail tugas & Laporan TIKI DRS (baca) untuk SuperAdmin, HRD, dan Owner.
     Route::middleware('role:superadmin,admin_hrd,owner')->prefix('hrd')->name('hrd.')->group(function () {
         Route::get('tasks/{task}', [Hrd\TaskAssignmentController::class, 'show'])->name('tasks.show');
+        Route::get('tiki-drs', [Hrd\TikiDrsController::class, 'index'])->name('tiki-drs.index');
+        Route::get('tiki-drs/pdf', [Hrd\TikiDrsController::class, 'pdf'])->name('tiki-drs.pdf');
+        Route::get('tiki-drs/{drsImport}', [Hrd\TikiDrsController::class, 'show'])->name('tiki-drs.show');
     });
 
     // ------------------------------------------- Executive dashboard & Laporan

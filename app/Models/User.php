@@ -82,7 +82,7 @@ class User extends Authenticatable
     ];
 
     protected $fillable = [
-        'nik', 'name', 'email', 'phone', 'password', 'pin', 'role', 'avatar',
+        'nik', 'tiki_courier_code', 'name', 'email', 'phone', 'password', 'pin', 'role', 'avatar',
         'specialization', 'hourly_rate', 'is_active', 'last_login_at', 'last_login_ip',
         'last_latitude', 'last_longitude', 'last_accuracy_meters', 'last_location_at',
     ];

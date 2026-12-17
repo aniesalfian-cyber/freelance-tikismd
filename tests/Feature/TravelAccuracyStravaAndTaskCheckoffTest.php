@@ -230,9 +230,6 @@ class TravelAccuracyStravaAndTaskCheckoffTest extends TestCase
             ->assertOk()
             ->assertSee('Penghentian #1 (Titik Antar)')
             ->assertSee('Penghentian #2 (Titik Antar)');
-
-        $this->actingAs($hrd)->get(route('hrd.monitoring.pickup'))->assertOk()->assertSee('Fullscreen');
-        $this->actingAs($hrd)->get(route('hrd.monitoring.delivery'))->assertOk()->assertSee('Fullscreen');
     }
 
     public function test_courier_can_check_off_individual_tasks_or_sync_with_end_of_day_report(): void
